@@ -151,6 +151,14 @@ test("runCode scrubs secret-looking keys from process.env by default", async (t)
   }
 });
 
+test("runCode strips color-forcing env so stdout has no ANSI codes", async (t) => {
+  const cwd = await tempDir(t);
+  const env = { ...process.env, FORCE_COLOR: "1", CLICOLOR_FORCE: "1" };
+  const result = await runCode({ language: "javascript", code: "console.log(1+1)", cwd, timeoutMs: 5000, env });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, "2\n");
+});
+
 test("runCode exposes fileContent to the script via PI_CTX_FILE", async (t) => {
   const cwd = await tempDir(t);
   const env = { ...process.env, SECRET_TOKEN: "leak" };
