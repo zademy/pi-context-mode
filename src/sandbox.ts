@@ -133,11 +133,12 @@ export async function runCode(opts: RunCodeOptions): Promise<RunCodeResult> {
       stdout += result.stdout;
       stderr += result.stderr;
       const timedOut = result.timedOut || result.aborted;
-      if (timedOut || result.exitCode !== 0 || step === steps[steps.length - 1]) {
+      const exitCode = result.aborted ? -1 : result.exitCode;
+      if (timedOut || exitCode !== 0 || step === steps[steps.length - 1]) {
         return {
           stdout,
           stderr,
-          exitCode: result.exitCode,
+          exitCode,
           timedOut: result.timedOut,
         };
       }
@@ -166,8 +167,13 @@ function commandSteps(language: Language, scriptPath: string, scriptDir: string)
     }
     case "csharp":
       return [{ command: RUNTIME_COMMAND.csharp, args: ["run", scriptPath] }];
-    default:
-      return [{ command: RUNTIME_COMMAND[language], args: [scriptPath] }];
+    default: {
+      // Git Bash on Windows accepts forward-slash drive paths more reliably
+      // than backslash paths passed through CreateProcess.
+      const scriptArg =
+        process.platform === "win32" && language === "shell" ? scriptPath.replace(/\\/g, "/") : scriptPath;
+      return [{ command: RUNTIME_COMMAND[language], args: [scriptArg] }];
+    }
   }
 }
 
@@ -184,6 +190,9 @@ function runProcess(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal },
 ): Promise<ProcessResult> {
+  if (options.signal?.aborted) {
+    return Promise.resolve({ stdout: "", stderr: "", exitCode: -1, timedOut: false, aborted: true });
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     let timedOut = false;
@@ -195,13 +204,30 @@ function runProcess(
     const child = spawn(command, args, {
       cwd: options.cwd,
       env: options.env,
-      detached: true,
+      detached: process.platform !== "win32",
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
 
     const killGroup = (): void => {
+      const pid = child.pid;
+      if (pid === undefined) return;
+      if (process.platform === "win32") {
+        // Windows has no POSIX process groups; taskkill /T terminates the
+        // child and every descendant.
+        spawnSync("taskkill", ["/PID", String(pid), "/T", "/F"], {
+          stdio: "ignore",
+          windowsHide: true,
+        });
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // Process already gone.
+        }
+        return;
+      }
       try {
-        process.kill(-child.pid!, "SIGKILL");
+        process.kill(-pid, "SIGKILL");
       } catch {
         try {
           child.kill("SIGKILL");

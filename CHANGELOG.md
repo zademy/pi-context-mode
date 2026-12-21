@@ -7,10 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
 ### Added
 
 - English documentation and a generated cover image for the README.
 - Community health files: `CHANGELOG.md`, `CONTRIBUTING.adoc`, `SECURITY.md`, and `CODE_OF_CONDUCT.md`.
+- Windows (`windows-latest`) to the GitHub Actions test matrix.
+
+### Fixed
+
+- Sandbox timeouts and aborts now terminate the entire process tree on Windows with `taskkill /PID <pid> /T /F`, matching POSIX process-group cleanup.
+- Windows test compatibility: file-URL module loading, realpath-based temp-directory checks, SQLite shutdown and retry-safe temp cleanup, CRLF-tolerant Python output assertions, and skipping the POSIX-only process-group shell test on Windows.
 
 ## [0.1.1] - 2026-12-21
 
@@ -39,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration through `<data dir>/config.json` and the `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED`, `PI_CONTEXT_MODE_DEBUG`, and `PI_CODING_AGENT_DIR` environment variables.
 - Test suite, live check script, installation guide, CI test matrix, and release workflow.
 
-[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.0
