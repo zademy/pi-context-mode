@@ -153,6 +153,9 @@ built-in name.
 `pi_ctx_index` and `pi_ctx_purge` use `executionMode: "sequential"` so their store
 mutations do not race sibling tool calls in the same turn.
 
+`pi_ctx_fetch_and_index` URLs are caller-supplied; HTTP(S) is the intended scheme set,
+and fetching is not SSRF-hardened.
+
 ## Compatibility and non-interference
 
 - **No MCP needed.** Every tool is native to Pi; there is no MCP server, no `mcp.json`

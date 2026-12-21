@@ -19,7 +19,9 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Run code with a project file's contents passed via the PI_CTX_FILE env var, so the file never enters the context.",
   pi_ctx_batch_execute:
     "Run several shell commands concurrently, index every output and answer follow-up queries in the same call.",
-  pi_ctx_index: "Chunk markdown or plain text and index it into the searchable FTS5 store under a source name.",
+  pi_ctx_index:
+    "Chunk markdown or plain text and index it into the searchable FTS5 store under a source name. " +
+    "Reusing a source appends chunks and duplicates content; use a fresh source to replace or separate it.",
   pi_ctx_search:
     "Search indexed content and captured session events together; supports batched queries and timeline sort.",
   pi_ctx_fetch_and_index:

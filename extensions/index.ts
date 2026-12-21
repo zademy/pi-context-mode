@@ -18,17 +18,19 @@ import type { ToolResult } from "../src/types.ts";
 import { PiRuntime, registerHooks } from "./hooks.ts";
 import { TOOL_SCHEMAS } from "./schemas.ts";
 
-type Runner = (params: Record<string, unknown>, runtime: PiRuntime) => Promise<ToolResult>;
+type Runner = (params: Record<string, unknown>, runtime: PiRuntime, signal?: AbortSignal) => Promise<ToolResult>;
 
 const RUNNERS: Record<ToolName, Runner> = {
-  pi_ctx_execute: (params, runtime) => runExecute(params as Parameters<typeof runExecute>[0], runtime.env),
-  pi_ctx_execute_file: (params, runtime) =>
-    runExecuteFile(params as unknown as Parameters<typeof runExecuteFile>[0], runtime.env),
-  pi_ctx_batch_execute: (params, runtime) => runBatch(params as Parameters<typeof runBatch>[0], runtime.env),
+  pi_ctx_execute: (params, runtime, signal) =>
+    runExecute(params as Parameters<typeof runExecute>[0], runtime.env, signal),
+  pi_ctx_execute_file: (params, runtime, signal) =>
+    runExecuteFile(params as unknown as Parameters<typeof runExecuteFile>[0], runtime.env, signal),
+  pi_ctx_batch_execute: (params, runtime, signal) =>
+    runBatch(params as Parameters<typeof runBatch>[0], runtime.env, signal),
   pi_ctx_index: (params, runtime) => runIndex(params as Parameters<typeof runIndex>[0], runtime.env),
   pi_ctx_search: (params, runtime) => runSearch(params as Parameters<typeof runSearch>[0], runtime.env),
-  pi_ctx_fetch_and_index: (params, runtime) =>
-    runFetch(params as Parameters<typeof runFetch>[0], runtime.env),
+  pi_ctx_fetch_and_index: (params, runtime, signal) =>
+    runFetch(params as Parameters<typeof runFetch>[0], runtime.env, signal),
   pi_ctx_stats: (_params, runtime) => runStats(runtime.env),
   pi_ctx_doctor: (_params, runtime) => runDoctor(runtime.env),
   pi_ctx_purge: (params, runtime) => runPurge(params as Parameters<typeof runPurge>[0], runtime.env),
@@ -55,8 +57,8 @@ export default function piContextMode(pi: ExtensionAPI): void {
       promptGuidelines: TOOL_GUIDELINES[name],
       parameters: TOOL_SCHEMAS[name],
       ...(SEQUENTIAL_TOOLS.has(name) ? { executionMode: "sequential" as const } : {}),
-      execute: async (_toolCallId, params) => {
-        return executeTool(name, params as Record<string, unknown>, runtime);
+      execute: async (_toolCallId, params, signal) => {
+        return executeTool(name, params as Record<string, unknown>, runtime, signal);
       },
     });
   }
@@ -82,8 +84,9 @@ async function executeTool(
   name: ToolName,
   params: Record<string, unknown>,
   runtime: PiRuntime,
+  signal?: AbortSignal,
 ): Promise<{ content: Array<{ type: "text"; text: string }>; details: { ok: boolean }; isError: boolean }> {
-  const result = await failSafe(`tool ${name}`, () => RUNNERS[name](params ?? {}, runtime));
+  const result = await failSafe(`tool ${name}`, () => RUNNERS[name](params ?? {}, runtime, signal));
   const value: ToolResult = result ?? { text: `${name}: internal error`, isError: true };
   const isError = value.isError === true;
   return {

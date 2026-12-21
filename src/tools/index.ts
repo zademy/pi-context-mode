@@ -99,7 +99,7 @@ export async function runSearch(args: SearchArgs, env: ToolEnv): Promise<ToolRes
   }
 }
 
-export async function runFetch(args: FetchArgs, env: ToolEnv): Promise<ToolResult> {
+export async function runFetch(args: FetchArgs, env: ToolEnv, signal?: AbortSignal): Promise<ToolResult> {
   try {
     const input = args ?? ({} as FetchArgs);
     const store = env.store;
@@ -121,7 +121,7 @@ export async function runFetch(args: FetchArgs, env: ToolEnv): Promise<ToolResul
       async (request): Promise<FetchOutcome> => {
         const source = request.source ?? `fetch:${request.url}`;
         try {
-          const fetched = await fetchAndExtract(request.url, { cacheDir, ttlHours });
+          const fetched = await fetchAndExtract(request.url, { cacheDir, ttlHours, signal });
           store.index(source, fetched.markdown);
           return {
             source,

@@ -122,11 +122,16 @@ export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime
   pi.on("tool_call", async (event) => {
     return failSafe("tool_call", () => {
       const call = event as unknown as ToolCallEventLike;
+      const input = call.input ?? {};
       const decision = evaluateToolCall(
-        { toolName: call.toolName, input: call.input ?? {}, cwd: env.projectDir },
+        { toolName: call.toolName, input, cwd: env.projectDir },
         env.config.routing,
       );
-      return decision.action === "deny" ? { block: true, reason: decision.reason } : undefined;
+      if (decision.action !== "deny") {
+        return undefined;
+      }
+      recordBlockedCommand(env, call.toolName, input);
+      return { block: true, reason: decision.reason };
     });
   });
 
@@ -240,6 +245,21 @@ function resolveSessionId(ctx: ExtensionContext | undefined): string {
     return typeof id === "string" && id !== "" ? id : DEFAULT_SESSION_ID;
   } catch {
     return DEFAULT_SESSION_ID;
+  }
+}
+
+function recordBlockedCommand(env: ToolEnv, toolName: string, input: Record<string, unknown>): void {
+  if (toolName !== "bash") {
+    return;
+  }
+  const command = typeof input.command === "string" ? input.command.trim().slice(0, MAX_EVENT_TEXT) : "";
+  if (command === "") {
+    return;
+  }
+  try {
+    env.sessions?.record(env.sessionId, "command", command, { source: "bash", tool: "bash", ok: false });
+  } catch {
+    // Recording must never weaken the block.
   }
 }
 

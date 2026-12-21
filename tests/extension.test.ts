@@ -173,6 +173,30 @@ test("enabled entry registers the nine pi_ctx_* tools and the two pi-ctx-* comma
   }
 });
 
+test("entry pi_ctx_execute forwards the host abort signal to the sandbox", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-abort-");
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s-abort" });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+  const controller = new AbortController();
+  controller.abort();
+  const started = Date.now();
+  const result = await pi.tools.get("pi_ctx_execute")!.execute(
+    "call-abort",
+    { language: "javascript", code: "while (true) {}", timeout_ms: 10000 },
+    controller.signal,
+  );
+  assert.equal(result.isError, true);
+  assert.ok(Date.now() - started < 4000, "pre-aborted signal must stop pi_ctx_execute promptly");
+});
+
 test("entry tools and commands use the session env with the store opened lazily on session_start", async (t) => {
   const dirs = makeEntryDirs(t);
   setEnv(t, {
@@ -240,6 +264,65 @@ test("tool_call blocks bash curl with a pi_ctx_fetch_and_index redirect and allo
     input: { language: "javascript", code: "console.log(1)" },
   });
   assert.equal(allowed, undefined);
+});
+
+test("tool_call records a denied bash command as a session event and still blocks", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const denied = await pi.emit<{ block?: boolean; reason?: string }>("tool_call", {
+    type: "tool_call",
+    toolName: "bash",
+    toolCallId: "c-denied",
+    input: { command: "curl https://example.test/data" },
+  });
+  assert.equal(denied?.block, true);
+  assert.match(denied?.reason ?? "", /pi_ctx_fetch_and_index/);
+
+  const rows = runtime.env.db!
+    .prepare("SELECT kind, text, tool, ok, source FROM events WHERE kind = 'command'")
+    .all() as Array<{ kind: string; text: string; tool: string | null; ok: number | null; source: string | null }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].text, "curl https://example.test/data");
+  assert.equal(rows[0].tool, "bash");
+  assert.equal(rows[0].ok, 0);
+  assert.equal(rows[0].source, "bash");
+  const hits = runtime.env.sessions!.searchEvents(["curl"], { session: "s1" });
+  assert.ok(hits.length >= 1, "denied command must be searchable as a session event");
+
+  await pi.emit("tool_call", {
+    type: "tool_call",
+    toolName: "bash",
+    toolCallId: "c-allowed",
+    input: { command: "echo ok" },
+  });
+  const count = runtime.env.db!
+    .prepare("SELECT count(*) AS n FROM events WHERE kind = 'command'")
+    .get() as { n: number };
+  assert.equal(Number(count.n), 1, "allowed bash tool_call must not add a duplicate event");
+});
+
+test("tool_call still blocks when recording the denied command fails", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+  runtime.env.sessions = {
+    record() {
+      throw new Error("session record boom");
+    },
+  } as unknown as SessionLog;
+
+  const denied = await pi.emit<{ block?: boolean; reason?: string }>("tool_call", {
+    type: "tool_call",
+    toolName: "bash",
+    toolCallId: "c-denied",
+    input: { command: "curl https://x" },
+  });
+  assert.equal(denied?.block, true);
+  assert.match(denied?.reason ?? "", /pi_ctx_fetch_and_index/);
 });
 
 test("tool_result compacts an oversized JSON bash result and keeps the raw JSON searchable", async (t) => {

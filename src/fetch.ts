@@ -6,6 +6,7 @@ export interface FetchAndExtractOptions {
   cacheDir: string;
   ttlHours: number;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }
 
 export interface FetchAndExtractResult {
@@ -87,7 +88,7 @@ export async function fetchAndExtract(
   url: string,
   opts: FetchAndExtractOptions,
 ): Promise<FetchAndExtractResult> {
-  const { cacheDir, ttlHours, fetchImpl = fetch } = opts;
+  const { cacheDir, ttlHours, fetchImpl = fetch, signal } = opts;
   const cacheFile = join(cacheDir, sha256(url) + ".json");
   const ttlMs = ttlHours > 0 ? ttlHours * HOUR_MS : 0;
 
@@ -104,9 +105,10 @@ export async function fetchAndExtract(
     }
   }
 
+  const timeoutSignal = AbortSignal.timeout(FETCH_TIMEOUT_MS);
   const response = await fetchImpl(url, {
     headers: { "User-Agent": USER_AGENT },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    signal: signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal]),
   });
   if (!response.ok) {
     const statusText = response.statusText ? ` ${response.statusText}` : "";

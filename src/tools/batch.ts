@@ -39,7 +39,7 @@ interface CommandOutcome {
 
 const DEFAULT_CONCURRENCY = 4;
 
-export async function runBatch(args: BatchArgs, env: ToolEnv): Promise<ToolResult> {
+export async function runBatch(args: BatchArgs, env: ToolEnv, signal?: AbortSignal): Promise<ToolResult> {
   try {
     const input = args ?? ({} as BatchArgs);
     if (!env.store) {
@@ -66,7 +66,7 @@ export async function runBatch(args: BatchArgs, env: ToolEnv): Promise<ToolResul
     }
 
     const outcomes = await runPool(commands, clampConcurrency(input.concurrency, DEFAULT_CONCURRENCY), (cmd) =>
-      runCommand(cmd, env),
+      runCommand(cmd, env, signal),
     );
     const body = outcomes
       .map((outcome) => {
@@ -85,13 +85,14 @@ export async function runBatch(args: BatchArgs, env: ToolEnv): Promise<ToolResul
   }
 }
 
-async function runCommand(cmd: NormalizedCommand, env: ToolEnv): Promise<CommandOutcome> {
+async function runCommand(cmd: NormalizedCommand, env: ToolEnv, signal?: AbortSignal): Promise<CommandOutcome> {
   try {
     const result = await runCode({
       language: "shell",
       code: cmd.command,
       cwd: env.projectDir,
       timeoutMs: env.config.sandboxTimeoutMs,
+      signal,
     });
     const stdout = result.stdout.trimEnd();
     const lines = [stdout === "" ? "(no output)" : stdout];

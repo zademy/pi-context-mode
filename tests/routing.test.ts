@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Config } from "../src/config.ts";
@@ -116,6 +116,53 @@ test("large read without limit or offset is denied with a pi_ctx_execute_file re
   const dir = makeTempDir(t);
   const path = writeSizedFile(dir, "big.txt", 2_000_000);
   const decision = evaluateToolCall({ toolName: "read", input: { path }, cwd: dir }, ROUTING);
+  assert.equal(decision.action, "deny");
+  assert.match(decision.action === "deny" ? decision.reason : "", /pi_ctx_execute_file/);
+});
+
+test("in-project large read deny suggests a valid runnable pi_ctx_execute_file snippet", (t) => {
+  const dir = makeTempDir(t);
+  writeSizedFile(dir, "big.txt", 2_000_000);
+  const decision = evaluateToolCall({ toolName: "read", input: { path: "big.txt" }, cwd: dir }, ROUTING);
+  assert.equal(decision.action, "deny");
+  const reason = decision.action === "deny" ? decision.reason : "";
+  assert.match(reason, /pi_ctx_execute_file/);
+  assert.match(reason, /console\.log\(process\.env\.PI_CTX_FILE\.length\)/);
+  assert.equal(reason.includes("return PI_CTX_FILE.length"), false, reason);
+  const match = /code: ("(?:[^"\\]|\\.)*")/.exec(reason);
+  assert.ok(match, `expected a quoted code snippet in: ${reason}`);
+  const snippet = JSON.parse(match[1]) as string;
+  assert.match(snippet, /console\.log\(process\.env\.PI_CTX_FILE\.length\)/);
+  assert.doesNotThrow(() => new Function(snippet), "redirect snippet must be valid JavaScript");
+});
+
+test("large read outside the call cwd does not suggest pi_ctx_execute_file", (t) => {
+  const root = makeTempDir(t);
+  const projectDir = join(root, "project");
+  mkdirSync(projectDir);
+  const outside = writeSizedFile(root, "outside-big.txt", 2_000_000);
+
+  const relative = evaluateToolCall(
+    { toolName: "read", input: { path: "../outside-big.txt" }, cwd: projectDir },
+    ROUTING,
+  );
+  assert.equal(relative.action, "deny");
+  const relativeReason = relative.action === "deny" ? relative.reason : "";
+  assert.equal(relativeReason.includes("pi_ctx_execute_file"), false, relativeReason);
+  assert.match(relativeReason, /limit|offset/);
+  assert.match(relativeReason, /pi_ctx_execute\b/);
+
+  const absolute = evaluateToolCall({ toolName: "read", input: { path: outside }, cwd: projectDir }, ROUTING);
+  assert.equal(absolute.action, "deny");
+  const absoluteReason = absolute.action === "deny" ? absolute.reason : "";
+  assert.equal(absoluteReason.includes("pi_ctx_execute_file"), false, absoluteReason);
+  assert.match(absoluteReason, /limit|offset/);
+});
+
+test("large read without a cwd still redirects to pi_ctx_execute_file", (t) => {
+  const dir = makeTempDir(t);
+  const path = writeSizedFile(dir, "big.txt", 2_000_000);
+  const decision = evaluateToolCall({ toolName: "read", input: { path } }, ROUTING);
   assert.equal(decision.action, "deny");
   assert.match(decision.action === "deny" ? decision.reason : "", /pi_ctx_execute_file/);
 });

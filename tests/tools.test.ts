@@ -3,7 +3,7 @@ import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
 import { openDb, type Db } from "../src/db.ts";
 import { SessionLog } from "../src/session.ts";
@@ -14,6 +14,27 @@ import { runBatch } from "../src/tools/batch.ts";
 import { runFetch, runIndex, runSearch } from "../src/tools/index.ts";
 import { runDoctor, runPurge, runStats } from "../src/tools/admin.ts";
 import { TOOL_DESCRIPTIONS, TOOL_GUIDELINES, TOOL_NAMES, TOOL_SNIPPETS } from "../src/tools/meta.ts";
+
+async function waitForFile(path: string): Promise<void> {
+  for (let i = 0; i < 100; i += 1) {
+    if (existsSync(path)) return;
+    await new Promise((wake) => setTimeout(wake, 20));
+  }
+  throw new Error(`timed out waiting for ${path}`);
+}
+
+async function isAlive(pid: number): Promise<boolean> {
+  for (let i = 0; i < 50; i += 1) {
+    try {
+      process.kill(pid, 0);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+      throw err;
+    }
+    await new Promise((wake) => setTimeout(wake, 20));
+  }
+  return true;
+}
 
 async function makeEnv(t: TestContext, overrides: Partial<Config> = {}): Promise<ToolEnv> {
   const root = mkdtempSync(join(tmpdir(), "pi-ctx-tools-"));
@@ -127,6 +148,22 @@ test("runExecute reports timeout and non-zero exit as errors", async (t) => {
   assert.match(failing.text, /exit code 3/);
 });
 
+test("runExecute aborts the sandbox when the signal aborts", async (t) => {
+  const env = await makeEnv(t);
+  const markerFile = join(env.projectDir, "abort-marker.json");
+  const code = `require("node:fs").writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ pid: process.pid })); while (true) {}`;
+  const controller = new AbortController();
+  const pending = runExecute({ language: "javascript", code, timeout_ms: 10000 }, env, controller.signal);
+  await waitForFile(markerFile);
+  const started = Date.now();
+  controller.abort();
+  const result = await pending;
+  assert.equal(result.isError, true);
+  assert.ok(Date.now() - started < 3000, "runExecute did not resolve promptly after abort");
+  const marker = JSON.parse(readFileSync(markerFile, "utf8")) as { pid: number };
+  assert.equal(await isAlive(marker.pid), false, "aborted sandbox process must be killed");
+});
+
 test("runExecuteFile passes file content via PI_CTX_FILE without printing the file", async (t) => {
   const env = await makeEnv(t);
   const secret = "SECRETFILECONTENT-that-must-not-print";
@@ -154,10 +191,17 @@ test("runExecuteFile rejects missing paths, outside paths and missing language",
   );
   assert.equal(escape.isError, true);
   assert.match(escape.text, /outside/i);
+  assert.ok(escape.text.includes(env.projectDir), `outside error must name the project root: ${escape.text}`);
+  assert.ok(
+    escape.text.includes(resolve(env.projectDir, "../outside.txt")),
+    `outside error must name the resolved target: ${escape.text}`,
+  );
 
   const absolute = await runExecuteFile({ path: "/etc/hosts", language: "javascript", code: "console.log(1)" }, env);
   assert.equal(absolute.isError, true);
   assert.match(absolute.text, /outside/i);
+  assert.ok(absolute.text.includes(env.projectDir), `outside error must name the project root: ${absolute.text}`);
+  assert.ok(absolute.text.includes("/etc/hosts"), `outside error must name the resolved target: ${absolute.text}`);
 
   const noLanguage = await runExecuteFile({ path: "inside.txt", code: "console.log(1)" }, env);
   assert.equal(noLanguage.isError, true);

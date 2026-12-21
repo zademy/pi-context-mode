@@ -82,7 +82,7 @@ installation looks like:
 ```
 [pass] node:sqlite: node:sqlite store opens and answers a query
 [pass] dataDir: /Users/<you>/.pi/agent/context-mode is writable
-[pass] runtimes: found: javascript=node, shell=sh, ...
+[pass] runtimes: found: javascript=node, shell=bash, ...
 [pass] mcp.json: no open-context-mode entry in /Users/<you>/.pi/agent/mcp.json
 ```
 

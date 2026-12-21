@@ -1,5 +1,5 @@
 import { statSync } from "node:fs";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 import type { Config } from "./config.ts";
 
 export type RoutingDecision = { action: "allow" } | { action: "deny"; reason: string };
@@ -14,6 +14,7 @@ const ALLOW: RoutingDecision = { action: "allow" };
 
 /** Files at or below this many bytes are cheap to read into the transcript. */
 const LARGE_READ_BYTES = 1_000_000;
+const EXECUTE_FILE_SNIPPET = "console.log(process.env.PI_CTX_FILE.length)";
 
 const OUTPUT_FLAGS = new Set(["-o", "-O", "--output", "--output-document"]);
 /** Short-flag clusters that end in an output flag, e.g. `curl -sLo file`. */
@@ -83,18 +84,34 @@ function evaluateRead(call: ToolCallInput, cfg: Config["routing"]): RoutingDecis
   if (typeof path !== "string" || path === "") return ALLOW;
   if (call.input.limit !== undefined || call.input.offset !== undefined) return ALLOW;
 
-  const absolute = resolve(call.cwd ?? process.cwd(), path);
+  const base = typeof call.cwd === "string" && call.cwd !== "" ? resolve(call.cwd) : null;
+  const absolute = resolve(base ?? process.cwd(), path);
   const stats = statSync(absolute);
   if (!stats.isFile() || stats.size <= LARGE_READ_BYTES) return ALLOW;
 
   const megabytes = (stats.size / 1_000_000).toFixed(1);
+  if (base === null || isInside(base, absolute)) {
+    return {
+      action: "deny",
+      reason:
+        `read of ${path} (${megabytes} MB, no limit/offset) floods the context with the whole file: ` +
+        `use pi_ctx_execute_file({ path: ${JSON.stringify(path)}, language: "javascript", ` +
+        `code: ${JSON.stringify(EXECUTE_FILE_SNIPPET)} }) or read it with a limit`,
+    };
+  }
   return {
     action: "deny",
     reason:
       `read of ${path} (${megabytes} MB, no limit/offset) floods the context with the whole file: ` +
-      `use pi_ctx_execute_file({ path: ${JSON.stringify(path)}, language: "javascript", ` +
-      `code: "return PI_CTX_FILE.length" }) or read it with a limit`,
+      `it is outside the project directory, so read it with limit/offset ` +
+      `(e.g. read({ path: ${JSON.stringify(path)}, limit: 2000, offset: 0 })) or use pi_ctx_execute instead`,
   };
+}
+
+function isInside(root: string, target: string): boolean {
+  if (target === root) return true;
+  const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
+  return target.startsWith(prefix);
 }
 
 function fetchRedirectReason(tool: string, words: string[]): string {

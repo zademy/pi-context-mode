@@ -69,6 +69,23 @@ test("fetchAndExtract converts HTML to markdown, caches it and sets request opti
   assert.deepEqual(files, [createHash("sha256").update(FIXTURE_URL).digest("hex") + ".json"]);
 });
 
+test("fetchAndExtract combines a caller abort signal with its timeout", async (t) => {
+  const cacheDir = await tempDir(t);
+  const controller = new AbortController();
+  let seenSignal: AbortSignal | undefined;
+  const fetchImpl = stubFetch((_url, init) => {
+    seenSignal = init?.signal ?? undefined;
+    return htmlResponse("<p>ok</p>");
+  });
+
+  await fetchAndExtract(FIXTURE_URL, { cacheDir, ttlHours: 0, fetchImpl, signal: controller.signal });
+
+  assert.ok(seenSignal instanceof AbortSignal);
+  assert.equal(seenSignal.aborted, false);
+  controller.abort();
+  assert.equal(seenSignal.aborted, true, "caller abort must propagate to the fetch signal");
+});
+
 test("second call within ttl returns the cached markdown without fetching", async (t) => {
   const cacheDir = await tempDir(t);
   const first = await fetchAndExtract(FIXTURE_URL, {

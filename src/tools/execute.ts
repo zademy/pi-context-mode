@@ -31,7 +31,7 @@ export function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-export async function runExecute(args: ExecuteArgs, env: ToolEnv): Promise<ToolResult> {
+export async function runExecute(args: ExecuteArgs, env: ToolEnv, signal?: AbortSignal): Promise<ToolResult> {
   try {
     const input = args ?? {};
     const language = parseLanguage("pi_ctx_execute", input.language);
@@ -43,14 +43,24 @@ export async function runExecute(args: ExecuteArgs, env: ToolEnv): Promise<ToolR
       return code.error;
     }
     const timeoutMs = positiveNumber(input.timeout_ms) ?? env.config.sandboxTimeoutMs;
-    const result = await runCode({ language: language.value, code: code.value, cwd: env.projectDir, timeoutMs });
+    const result = await runCode({
+      language: language.value,
+      code: code.value,
+      cwd: env.projectDir,
+      timeoutMs,
+      signal,
+    });
     return formatRunResult("pi_ctx_execute", env, language.value, result, timeoutMs);
   } catch (err) {
     return toolError("pi_ctx_execute", errorMessage(err));
   }
 }
 
-export async function runExecuteFile(args: ExecuteFileArgs, env: ToolEnv): Promise<ToolResult> {
+export async function runExecuteFile(
+  args: ExecuteFileArgs,
+  env: ToolEnv,
+  signal?: AbortSignal,
+): Promise<ToolResult> {
   try {
     const input = args ?? ({} as ExecuteFileArgs);
     const language = parseLanguage("pi_ctx_execute_file", input.language);
@@ -74,6 +84,7 @@ export async function runExecuteFile(args: ExecuteFileArgs, env: ToolEnv): Promi
       fileContent: file.value,
       cwd: env.projectDir,
       timeoutMs: env.config.sandboxTimeoutMs,
+      signal,
     });
     return formatRunResult("pi_ctx_execute_file", env, language.value, result, env.config.sandboxTimeoutMs);
   } catch (err) {
@@ -172,7 +183,12 @@ async function readProjectFile(toolName: string, path: string, projectDir: strin
   const root = resolve(projectDir);
   const target = resolve(root, path);
   if (target !== root && !target.startsWith(root + sep)) {
-    return { error: toolError(toolName, `path ${JSON.stringify(path)} is outside the project directory ${root}`) };
+    return {
+      error: toolError(
+        toolName,
+        `path ${JSON.stringify(path)} resolves to ${target}, outside the project directory ${root}`,
+      ),
+    };
   }
   try {
     const stats = await stat(target);
