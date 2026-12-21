@@ -2,9 +2,9 @@
 
 # pi-context-mode
 
-**Extensión nativa para [Pi](https://github.com/earendil-works/pi-coding-agent) que mantiene las salidas enormes fuera de la ventana de contexto: sin servidor MCP, sin dependencias npm de runtime y sin paso de build.**
+**Extensión nativa para [Pi](https://github.com/earendil-works/pi) que mantiene las salidas enormes fuera de la ventana de contexto: sin servidor MCP, sin dependencias npm de runtime y sin paso de build.**
 
-[![Pi](https://img.shields.io/badge/Pi-1.10%2B-6B46C1?style=flat-square)](https://github.com/earendil-works/pi-coding-agent)
+[![Pi](https://img.shields.io/badge/Pi-1.10%2B-6B46C1?style=flat-square)](https://github.com/earendil-works/pi)
 [![Node.js](https://img.shields.io/badge/Node.js-26%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Dependencias](https://img.shields.io/badge/dependencias%20de%20runtime-0-success?style=flat-square)](package.json)
 [![Licencia](https://img.shields.io/badge/licencia-MIT-f4c430?style=flat-square)](LICENSE)
