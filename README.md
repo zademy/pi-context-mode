@@ -39,7 +39,7 @@ Está escrito desde cero para Pi: **no usa MCP**, **no tiene dependencias npm de
 ### Como paquete de Pi (recomendado)
 
 ```bash
-pi install git:github.com/ademi/pi-context-mode
+pi install git:github.com/zademy/pi-context-mode
 ```
 
 Pi lee el manifiesto `pi.extensions` de `package.json` y registra el paquete en `~/.pi/agent/settings.json`. Verifica la instalación con:
@@ -156,7 +156,7 @@ Comprueba (a) el redirect bloqueado de `bash curl`, (b) `pi_ctx_execute` devolvi
 ## Desinstalación
 
 ```bash
-pi remove git:github.com/ademi/pi-context-mode
+pi remove git:github.com/zademy/pi-context-mode
 ```
 
 Si instalaste manualmente, quita la ruta de `extensions/index.ts` del arreglo `extensions` de tu `settings.json`. Opcionalmente elimina los datos con:

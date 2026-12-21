@@ -46,10 +46,10 @@ and does not register an MCP server.
 ### Option A: install as a Pi package
 
 ```sh
-pi install git:github.com/ademi/pi-context-mode
+pi install git:github.com/zademy/pi-context-mode
 ```
 
-This installs from the `ademi/pi-context-mode` repository; replace `ademi`
+This installs from the `zademy/pi-context-mode` repository; replace `zademy`
 with the owner if you use a fork. Pi reads the `pi.extensions` manifest in `package.json`
 (`./extensions/index.ts`) and records the package in
 `~/.pi/agent/settings.json`. Verify it is listed with `pi list`.
@@ -115,7 +115,7 @@ bash scripts/live-check.sh
 1. Remove the package or the manual settings entry:
 
    ```sh
-   pi remove git:github.com/ademi/pi-context-mode
+   pi remove git:github.com/zademy/pi-context-mode
    ```
 
    With the manual install, delete the `extensions/index.ts` path from your
