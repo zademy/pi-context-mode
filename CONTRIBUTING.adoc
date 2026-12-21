@@ -113,6 +113,8 @@ npm test
 node --import ./tests/support/host-stub.mjs --test tests/routing.test.ts
 ----
 
+CI runs the suite on Ubuntu, macOS, and Windows. On Windows the sandbox terminates process trees with `taskkill /T /F`; the POSIX-only process-group shell test is skipped there, while the process-tree test runs on every platform.
+
 The live check runs a real `pi` binary against a temporary `--agent-dir`, copies `auth.json` and `models.json` read-only, and never modifies `~/.pi/agent`:
 
 [source,bash]

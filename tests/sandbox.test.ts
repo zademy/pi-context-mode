@@ -26,7 +26,9 @@ async function isAlive(pid: number): Promise<boolean> {
     try {
       process.kill(pid, 0);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return false;
+      if (code === "EPERM") return true;
       throw err;
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -190,7 +192,7 @@ test("runCode kills a timed-out script process-group-wide and cleans its temp di
   const marker = JSON.parse(await readFile(markerFile, "utf8")) as { script: string; pid: number };
   assert.equal(await isAlive(marker.pid), false);
   assert.equal(existsSync(dirname(marker.script)), false);
-  assert.equal(dirname(dirname(marker.script)), tmpdir());
+  assert.equal(await realpath(dirname(dirname(marker.script))), await realpath(tmpdir()));
 });
 
 test("runCode kills the process group when the signal aborts", async (t) => {
@@ -234,26 +236,49 @@ test("runCode writes its script under tmpdir, cleans it up and leaves cwd untouc
   const scriptDir = dirname(scriptPath);
   assert.equal(existsSync(scriptDir), false);
   assert.notEqual(scriptDir, cwd);
-  assert.equal(dirname(scriptDir), tmpdir());
+  assert.equal(await realpath(dirname(scriptDir)), await realpath(tmpdir()));
   assert.deepEqual(await readdir(cwd), []);
 });
 
-test("runCode timeout kills the whole process group", async (t) => {
+test("runCode timeout kills the whole process tree", async (t) => {
   const cwd = await tempDir(t);
+  const markerDir = await tempDir(t);
+  const markerFile = join(markerDir, "tree.json");
+  const childCode = `require("node:fs").writeFileSync(${JSON.stringify(markerFile)}, JSON.stringify({ parent: process.ppid, child: process.pid })); while (true) {}`;
+  const parentCode = `require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(childCode)}], { stdio: "ignore" }); while (true) {}`;
+
   const started = Date.now();
-  const result = await runCode({
-    language: "shell",
-    code: "sleep 30 & echo $!; wait",
-    cwd,
-    timeoutMs: 1000,
-  });
+  const pending = runCode({ language: "javascript", code: parentCode, cwd, timeoutMs: 1500 });
+  await waitForFile(markerFile);
+  const result = await pending;
 
   assert.equal(result.timedOut, true);
-  assert.ok(Date.now() - started < 3000, "timed-out shell did not resolve within 3 s");
-  const childPid = Number(result.stdout.trim());
-  assert.ok(Number.isInteger(childPid) && childPid > 0, `unexpected stdout: ${JSON.stringify(result.stdout)}`);
-  assert.equal(await isAlive(childPid), false);
+  assert.ok(Date.now() - started < 3000, "timed-out process tree did not resolve within 3 s");
+  const marker = JSON.parse(await readFile(markerFile, "utf8")) as { parent: number; child: number };
+  assert.equal(await isAlive(marker.parent), false, "parent process must be killed");
+  assert.equal(await isAlive(marker.child), false, "child process must be killed");
 });
+
+test(
+  "runCode timeout kills the whole process group",
+  { skip: process.platform === "win32" ? "POSIX process groups are not available on Windows" : false },
+  async (t) => {
+    const cwd = await tempDir(t);
+    const started = Date.now();
+    const result = await runCode({
+      language: "shell",
+      code: "sleep 30 & echo $!; wait",
+      cwd,
+      timeoutMs: 1000,
+    });
+
+    assert.equal(result.timedOut, true);
+    assert.ok(Date.now() - started < 3000, "timed-out shell did not resolve within 3 s");
+    const childPid = Number(result.stdout.trim());
+    assert.ok(Number.isInteger(childPid) && childPid > 0, `unexpected stdout: ${JSON.stringify(result.stdout)}`);
+    assert.equal(await isAlive(childPid), false);
+  },
+);
 
 test("runCode rejects an unknown language mentioning SUPPORTED_LANGUAGES", async (t) => {
   const cwd = await tempDir(t);

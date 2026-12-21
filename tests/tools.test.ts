@@ -28,7 +28,9 @@ async function isAlive(pid: number): Promise<boolean> {
     try {
       process.kill(pid, 0);
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === "ESRCH") return false;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ESRCH") return false;
+      if (code === "EPERM") return true;
       throw err;
     }
     await new Promise((wake) => setTimeout(wake, 20));

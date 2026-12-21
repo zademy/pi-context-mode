@@ -6,7 +6,6 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
 import type { SessionLog } from "../src/session.ts";
@@ -664,7 +663,7 @@ test("hooks.ts has no typebox or host runtime value imports and loads under plai
 
   const run = spawnSync(
     process.execPath,
-    ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(hooksUrl.pathname).href)});`],
+    ["--input-type=module", "--eval", `await import(${JSON.stringify(hooksUrl.href)});`],
     { encoding: "utf8" },
   );
   assert.equal(run.status, 0, run.stderr);
