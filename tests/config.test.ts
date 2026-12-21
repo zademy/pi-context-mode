@@ -22,9 +22,29 @@ test("default dataDir is join(agentDir, 'context-mode') using PI_CODING_AGENT_DI
   assert.equal(config.dataDir, join(agentDir, "context-mode"));
 });
 
-test("default dataDir falls back to ~/.pi/agent when PI_CODING_AGENT_DIR is unset", () => {
-  const config = loadConfig({});
-  assert.equal(config.dataDir, join(homedir(), ".pi", "agent", "context-mode"));
+test("default dataDir falls back to ~/.pi/agent when PI_CODING_AGENT_DIR is unset", (t) => {
+  const tempHome = makeTempDir(t);
+  const previousHome = process.env.HOME;
+  const previousUserProfile = process.env.USERPROFILE;
+  process.env.HOME = tempHome;
+  process.env.USERPROFILE = tempHome;
+  try {
+    assert.equal(homedir(), tempHome);
+    const config = loadConfig({});
+    assert.equal(config.dataDir, join(tempHome, ".pi", "agent", "context-mode"));
+    assert.equal(existsSync(join(tempHome, ".pi", "agent", "context-mode")), false);
+  } finally {
+    if (previousHome === undefined) {
+      delete process.env.HOME;
+    } else {
+      process.env.HOME = previousHome;
+    }
+    if (previousUserProfile === undefined) {
+      delete process.env.USERPROFILE;
+    } else {
+      process.env.USERPROFILE = previousUserProfile;
+    }
+  }
 });
 
 test("PI_CONTEXT_MODE_DIR overrides dataDir", (t) => {
