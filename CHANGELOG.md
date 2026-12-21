@@ -1,0 +1,44 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- English documentation and a generated cover image for the README.
+- Community health files: `CHANGELOG.md`, `CONTRIBUTING.adoc`, `SECURITY.md`, and `CODE_OF_CONDUCT.md`.
+
+## [0.1.1] - 2026-12-21
+
+### Added
+
+- Release workflow notes now list every commit since the previous tag, and the workflow can publish the package to npm when `NPM_TOKEN` is configured.
+
+### Changed
+
+- The default data directory is now `~/.pi/agent/pi-context-mode/` instead of `~/.pi/agent/context-mode/`.
+- The package is published as `@zademy/pi-context-mode` with public npm metadata.
+
+### Fixed
+
+- Sandbox processes no longer receive `FORCE_COLOR` or `CLICOLOR_FORCE`, so colored ANSI output cannot leak into tool results or break output parsing.
+
+## [0.1.0] - 2026-12-21
+
+### Added
+
+- Native Pi extension with nine `pi_ctx_*` tools: `pi_ctx_execute`, `pi_ctx_execute_file`, `pi_ctx_batch_execute`, `pi_ctx_index`, `pi_ctx_search`, `pi_ctx_fetch_and_index`, `pi_ctx_stats`, `pi_ctx_doctor`, and `pi_ctx_purge`.
+- `/pi-ctx-doctor` and `/pi-ctx-stats` slash commands.
+- Native hooks for routing blocked tool calls, compacting large JSON results by reference, injecting the routing block into the system prompt, recording session events, and preserving a short continuity summary across compaction.
+- SQLite and FTS5 content store for indexed outputs, pages fetched as markdown, and session events.
+- Sandboxed code execution with runtime detection, HTML-to-markdown fetching with a TTL cache, and batch command execution with optional queries.
+- Configuration through `<data dir>/config.json` and the `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED`, `PI_CONTEXT_MODE_DEBUG`, and `PI_CODING_AGENT_DIR` environment variables.
+- Test suite, live check script, installation guide, CI test matrix, and release workflow.
+
+[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.1
+[0.1.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.0

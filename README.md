@@ -2,109 +2,115 @@
 
 # pi-context-mode
 
-**Extensión nativa para [Pi](https://github.com/earendil-works/pi) que mantiene las salidas enormes fuera de la ventana de contexto: sin servidor MCP, sin dependencias npm de runtime y sin paso de build.**
+**A native [Pi](https://github.com/earendil-works/pi) extension that keeps large outputs out of the context window: no MCP server, no runtime npm dependencies, and no build step.**
 
+[![npm version](https://img.shields.io/npm/v/@zademy/pi-context-mode?style=flat-square)](https://www.npmjs.com/package/@zademy/pi-context-mode)
+[![npm downloads](https://img.shields.io/npm/dm/@zademy/pi-context-mode?style=flat-square)](https://www.npmjs.com/package/@zademy/pi-context-mode)
 [![Pi](https://img.shields.io/badge/Pi-1.10%2B-6B46C1?style=flat-square)](https://github.com/earendil-works/pi)
 [![Node.js](https://img.shields.io/badge/Node.js-26%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
-[![Dependencias](https://img.shields.io/badge/dependencias%20de%20runtime-0-success?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/package.json)
-[![Licencia](https://img.shields.io/badge/licencia-MIT-f4c430?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)
+[![Runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-success?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/package.json)
+[![License](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)
 
-[Qué hace](#qué-hace) · [Instalación](#instalación) · [Herramientas](#herramientas) · [Configuración](#configuración) · [Compatibilidad](#compatibilidad-y-no-interferencia) · [Desarrollo](#desarrollo)
+<p align="center">
+  <img src="docs/images/pi-context-mode-hero.png" alt="pi-context-mode for Pi: nine native pi_ctx_* tools, zero MCP, SQLite + FTS5" width="100%" />
+</p>
+
+[What it does](#what-it-does) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Compatibility](#compatibility-and-non-interference) · [Development](#development)
 
 </div>
 
 ---
 
-`pi-context-mode` registra nueve herramientas `pi_ctx_*`, los comandos `/pi-ctx-doctor` y `/pi-ctx-stats`, y hooks nativos de Pi que bloquean lecturas/descargas desbordadas, compactan resultados JSON gigantes guardándolos en SQLite y conservan un resumen mínimo de la sesión a través de la compactación.
+`pi-context-mode` registers nine `pi_ctx_*` tools, the `/pi-ctx-doctor` and `/pi-ctx-stats` commands, and native Pi hooks that block oversized reads and downloads, compact large JSON results into SQLite, and keep a small session summary across compaction.
 
-Está escrito desde cero para Pi: **no usa MCP**, **no tiene dependencias npm de runtime** y **no necesita compilación**. Corre dentro del proceso de Pi y usa `node:sqlite` con FTS5 cuando está disponible; las pruebas corren directamente sobre Node 26 (type stripping de TypeScript).
+It is written from scratch for Pi: **it does not use MCP**, **it has zero runtime npm dependencies**, and **it needs no build step**. It runs inside the Pi process and uses `node:sqlite` with FTS5 when available. The tests run directly on Node 26 (TypeScript type stripping).
 
-## Qué hace
+## What it does
 
-- **Nueve herramientas nativas** (`pi_ctx_*`) para ejecutar código, leer archivos del proyecto sin imprimirlos, lanzar comandos en lote, indexar texto, buscar contenido indexado y eventos de sesión, descargar páginas como markdown, ver estadísticas, revisar la salud y purgar datos.
-- **Enrutamiento de tool calls** (hook `tool_call`): bloquea `bash curl`/`wget` que volcarían bytes crudos de una página (salvo que escriban a archivo con `-o`/`-O`), scripts inline con `fetch()`/`requests.` y `read` sin límite sobre archivos de más de 1 MB, con un mensaje corto que indica la alternativa `pi_ctx_*`. Solo se bloquean `bash` y `read`; `pi_ctx_*` y el resto de herramientas siempre pasan.
-- **Compactación de resultados** (hook `tool_result`): un arreglo u objeto JSON mayor que `compressThresholdBytes` se reemplaza, antes de que lo vea el modelo, por un resumen de conteo/claves, una vista previa corta y una línea de recuperación con `pi_ctx_search`; la salida cruda se indexa bajo `res:<tool>:<epoch>`. Texto no JSON, imágenes, JSON inválido, binarios y resultados pequeños pasan intactos.
-- **Sección de prompt** (hook `before_agent_start`): agrega las reglas de enrutamiento en `systemPromptOptions.sections["pi-context-mode"]`. Pi compara secciones contra el prompt anterior, así que se conserva el prefijo de caché y no se tocan las secciones de otras extensiones.
-- **Memoria de sesión** (hooks `message_end`, `tool_result`, `session_before_compact`, `session_compact`): guarda prompts, comandos de bash, archivos editados, errores de herramientas y marcadores de compactación en SQLite, todo buscable con `pi_ctx_search` (incluso entre sesiones del mismo proyecto). La compactación solo se observa, nunca se reemplaza: en `session_compact` se inyecta un resumen corto de "qué estaba en curso" con `pi.sendMessage` (`deliverAs: "nextTurn"`, `display: false`) junto al resumen propio de Pi.
-- **A prueba de fallos**: cada hook y cada `execute` de herramienta va envuelto; un error interno degrada a "no hacer nada" (o a un error legible en la herramienta) y nunca rompe un turno. Con `PI_CONTEXT_MODE_DEBUG=1` los errores del fail-safe se escriben en stderr.
+- **Nine native tools** (`pi_ctx_*`) for running code, reading project files without printing them, running commands in batches, indexing text, searching indexed content and session events, fetching pages as markdown, viewing statistics, checking health, and purging data.
+- **Tool call routing** (the `tool_call` hook): blocks `bash` commands that run `curl` or `wget` and would dump raw page bytes (unless they write to a file with `-o` or `-O`), inline scripts containing `fetch()` or `requests.`, and an unbounded `read` on files larger than 1 MB. The block message names the recommended `pi_ctx_*` alternative. Only `bash` and `read` are blocked; `pi_ctx_*` and all other tools always pass.
+- **Result compaction** (the `tool_result` hook): a JSON array or object larger than `compressThresholdBytes` is replaced, before the model sees it, with a count/key summary, a short preview, and a retrieval line pointing to `pi_ctx_search`. The raw output is indexed under `res:<tool>:<epoch>`. Non-JSON text, images, invalid JSON, binaries, and small results pass through unchanged.
+- **Prompt section** (the `before_agent_start` hook): adds the routing rules at `systemPromptOptions.sections["pi-context-mode"]`. Pi compares sections against the previous prompt, so the cache prefix stays intact and other extensions' sections are untouched.
+- **Session memory** (the `message_end`, `tool_result`, `session_before_compact`, and `session_compact` hooks): stores prompts, bash commands, edited files, tool errors, and compaction markers in SQLite, all searchable with `pi_ctx_search`, including across sessions in the same project. Compaction is observed, never replaced: in `session_compact` the extension injects a short "what was in progress" summary with `pi.sendMessage` (`deliverAs: "nextTurn"`, `display: false`) alongside Pi's own summary.
+- **Fail-safe behavior**: every hook and every tool `execute` is wrapped. An internal error degrades to doing nothing (or to a readable tool error) and never breaks a turn. With `PI_CONTEXT_MODE_DEBUG=1`, fail-safe errors are written to stderr.
 
-## Requisitos
+## Requirements
 
-- **Pi 1.10+**: la extensión apunta a la API de extensiones de Pi 1.10 e importa `typebox` y `@earendil-works/pi-coding-agent` desde el host; ninguno es dependencia npm de este paquete.
-- **Node 26** con `node:sqlite` y FTS5 para las herramientas que usan el store. Sin `node:sqlite` la extensión carga igual y cada herramienta con store devuelve un error claro; `pi_ctx_doctor` / `/pi-ctx-doctor` lo reportan.
-- **Runtimes del sandbox** detectados bajo demanda (`javascript` y `typescript` vía `node`; `shell`, `python`, `ruby`, `php`, `perl`, `r`, `go`, `rust`, `csharp` cuando su toolchain está instalado). Si falta un runtime, la herramienta devuelve un error listando los que sí están instalados.
+- **Pi 1.10+**: the extension targets the Pi 1.10 extension API and imports `typebox` and `@earendil-works/pi-coding-agent` from the host. Neither is an npm dependency of this package.
+- **Node 26** with `node:sqlite` and FTS5 for the tools that use the store. Without `node:sqlite` the extension still loads and every store-backed tool returns a clear error; `pi_ctx_doctor` and `/pi-ctx-doctor` report it.
+- **Sandbox runtimes** detected on demand (`javascript` and `typescript` via `node`; `shell`, `python`, `ruby`, `php`, `perl`, `r`, `go`, `rust`, and `csharp` when their toolchain is installed). If a runtime is missing, the tool returns an error listing the ones that are installed.
 
-## Instalación
+## Install
 
-### Desde npm (recomendado)
+### From npm (recommended)
 
 ```bash
 pi install npm:@zademy/pi-context-mode
 ```
 
-El paquete se publica con scope `@zademy` porque el nombre sin scope `pi-context-mode` ya existe en npm (otro proyecto).
+The package uses the `@zademy` scope because the unscoped name `pi-context-mode` already exists on npm (another project).
 
-### Desde GitHub
+### From GitHub
 
 ```bash
 pi install git:github.com/zademy/pi-context-mode
 ```
 
-Pi lee el manifiesto `pi.extensions` de `package.json` y registra el paquete en `~/.pi/agent/settings.json`. Verifica la instalación con:
+Pi reads the `pi.extensions` manifest in `package.json` and records the package in `~/.pi/agent/settings.json`. Verify the installation with:
 
 ```bash
 pi list
 ```
 
-### Instalación manual
+### Manual installation
 
-Agrega la ruta absoluta del entry a `extensions` en `~/.pi/agent/settings.json` (o en el `.pi/settings.json` del proyecto):
+Add the absolute path of the entry file to `extensions` in `~/.pi/agent/settings.json` (or in the project's `.pi/settings.json`):
 
 ```json
 {
-  "extensions": ["/ruta/absoluta/a/pi-context-mode/extensions/index.ts"]
+  "extensions": ["/absolute/path/to/pi-context-mode/extensions/index.ts"]
 }
 ```
 
-Después de cambiar la configuración, reinicia Pi o ejecuta `/reload`. Esta extensión nunca escribe en `settings.json` ni en `mcp.json`; instalar y desinstalar son siempre acciones explícitas tuyas. La guía paso a paso (verificación, desinstalación y limpieza de una entrada MCP vieja) está en [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md).
+Restart Pi or run `/reload` after changing the configuration. This extension never writes to `settings.json` or `mcp.json`; installing and uninstalling are always explicit actions you take. The step-by-step guide (verification, uninstall, and cleaning up an old MCP entry) is in [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md).
 
-## Herramientas
+## Tools
 
-Las nueve herramientas se registran como herramientas nativas de Pi (`pi.registerTool`); ninguna sobrescribe un nombre integrado.
+The nine tools are registered as native Pi tools (`pi.registerTool`). None of them shadows a built-in name.
 
-| Herramienta | Parámetros | Qué hace |
+| Tool | Parameters | What it does |
 |---|---|---|
-| `pi_ctx_execute` | `language`, `code`, opcional `timeout_ms` | Ejecuta código en un subproceso aislado y devuelve solo stdout (truncado a `maxOutputBytes`). Si stdout supera `indexThresholdBytes` se indexa automáticamente como `out:<language>:<epoch>`. |
-| `pi_ctx_execute_file` | `path`, `language`, `code` | Pasa el contenido de un archivo del proyecto al script mediante la variable de entorno `PI_CTX_FILE`, sin que el archivo entre al prompt. Mismo manejo de stdout que `pi_ctx_execute`. |
-| `pi_ctx_batch_execute` | `commands` (strings o `{ label?, command }`), opcional `queries`, `concurrency` | Ejecuta comandos shell etiquetados en paralelo (cada uno sujeto a las mismas reglas de enrutamiento), indexa cada salida no vacía, trunca la salida visible y responde `queries` en la misma llamada. |
-| `pi_ctx_index` | `content`, opcional `source` | Divide markdown o texto plano en chunks y los indexa en el store FTS5 bajo `source` (por defecto `index:<epoch>`). Reusar un `source` agrega chunks y puede duplicar contenido; usa uno nuevo para separar o reemplazar. |
-| `pi_ctx_search` | `queries` (string o arreglo), opcional `source`, `sort` (`relevance`\|`timeline`), `session` (`current` o un id), `mode` (`and`\|`or`) | Búsqueda unificada sobre contenido indexado y eventos de sesión capturados; un hit por línea, con eventos etiquetados por sesión y fecha. |
-| `pi_ctx_fetch_and_index` | `url` o `requests` (`{ url, source? }[]`), opcional `source`, `ttl`, `concurrency` | Descarga páginas, convierte HTML a markdown (escrito a mano, cero dependencias), cachea por URL durante `ttl` horas (por defecto `fetchTtlHours`), indexa el texto completo y devuelve una vista previa corta por `source`. |
-| `pi_ctx_stats` | ninguno | Reporta chunks, bytes, sources, eventos, sesiones y el directorio de datos. |
-| `pi_ctx_doctor` | ninguno | Chequeos de solo lectura: ping a `node:sqlite`, escritura del directorio de datos, runtimes detectados y aviso si queda `mcpServers["open-context-mode"]` en `mcp.json`. Nunca modifica `mcp.json`. |
-| `pi_ctx_purge` | `scope` (`source`\|`project`\|`all`), opcional `target`, `confirm: true` | Limpieza destructiva de contenido y eventos. Requiere `confirm: true`; `target` es obligatorio para `scope: "source"`. |
+| `pi_ctx_execute` | `language`, `code`, optional `timeout_ms` | Runs code in an isolated subprocess and returns only stdout (truncated to `maxOutputBytes`). If stdout exceeds `indexThresholdBytes`, it is indexed automatically as `out:<language>:<epoch>`. |
+| `pi_ctx_execute_file` | `path`, `language`, `code` | Passes the contents of a project file to the script through the `PI_CTX_FILE` environment variable without putting the file in the prompt. Same stdout handling as `pi_ctx_execute`. |
+| `pi_ctx_batch_execute` | `commands` (strings or `{ label?, command }`), optional `queries`, `concurrency` | Runs labeled shell commands in parallel (each subject to the same routing rules), indexes every non-empty output, truncates the visible output, and answers `queries` in the same call. |
+| `pi_ctx_index` | `content`, optional `source` | Splits markdown or plain text into chunks and indexes them in the FTS5 store under `source` (default `index:<epoch>`). Reusing a `source` appends chunks and can duplicate content; use a new source to separate or replace content. |
+| `pi_ctx_search` | `queries` (string or array), optional `source`, `sort` (`relevance`\|`timeline`), `session` (`current` or an id), `mode` (`and`\|`or`) | Unified search over indexed content and captured session events. One hit per line, with events labeled by session and date. |
+| `pi_ctx_fetch_and_index` | `url` or `requests` (`{ url, source? }[]`), optional `source`, `ttl`, `concurrency` | Fetches pages, converts HTML to markdown (hand-written, zero dependencies), caches by URL for `ttl` hours (default `fetchTtlHours`), indexes the full text, and returns a short preview per `source`. |
+| `pi_ctx_stats` | none | Reports chunks, bytes, sources, events, sessions, and the data directory. |
+| `pi_ctx_doctor` | none | Read-only checks: a `node:sqlite` ping, data directory writability, detected runtimes, and a warning if a leftover `mcpServers["open-context-mode"]` entry exists in `mcp.json`. Never modifies `mcp.json`. |
+| `pi_ctx_purge` | `scope` (`source`\|`project`\|`all`), optional `target`, `confirm: true` | Destructive cleanup of content and events. Requires `confirm: true`; `target` is required for `scope: "source"`. |
 
-`pi_ctx_index` y `pi_ctx_purge` usan `executionMode: "sequential"` para que sus escrituras al store no compitan con otras tool calls del mismo turno.
+`pi_ctx_index` and `pi_ctx_purge` use `executionMode: "sequential"` so their writes to the store do not race with other tool calls in the same turn.
 
-Las URLs de `pi_ctx_fetch_and_index` las provee quien llama; el esquema previsto es HTTP(S) y la descarga no está endurecida contra SSRF.
+URLs passed to `pi_ctx_fetch_and_index` are supplied by the caller; the expected scheme is HTTP(S) and the fetch path is not hardened against SSRF.
 
-## Comandos
+## Commands
 
-| Comando | Descripción |
+| Command | Description |
 |---|---|
-| `/pi-ctx-doctor` | Ejecuta los mismos chequeos de solo lectura que `pi_ctx_doctor`: ping al store `node:sqlite`, escritura del directorio de datos, runtimes del sandbox y una entrada vieja `mcpServers["open-context-mode"]` en `mcp.json` (solo aviso). |
-| `/pi-ctx-stats` | Muestra chunks, bytes, sources, eventos, sesiones y el directorio de datos. |
+| `/pi-ctx-doctor` | Runs the same read-only checks as `pi_ctx_doctor`: `node:sqlite` store ping, data directory writability, sandbox runtimes, and a leftover `mcpServers["open-context-mode"]` entry in `mcp.json` (warning only). |
+| `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, and the data directory. |
 
-No hay comando slash para purgar; `pi_ctx_purge` sigue siendo solo para el modelo con su guarda `confirm: true`.
+There is no slash command to purge; `pi_ctx_purge` remains model-only with its `confirm: true` guard.
 
-## Configuración
+## Configuration
 
-Los datos viven bajo `<agent dir>/pi-context-mode/`, por defecto `~/.pi/agent/pi-context-mode/` (Pi define `PI_CODING_AGENT_DIR` cuando usas `--agent-dir`). Puedes cambiar la ubicación con `PI_CONTEXT_MODE_DIR`. El directorio contiene `store.db` (SQLite con WAL y FTS5), `cache/` para páginas descargadas y un `config.json` opcional. `config.json` **nunca se crea automáticamente**; si no existe o está mal formado se usan los valores por defecto.
+Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-context-mode/` (Pi sets `PI_CODING_AGENT_DIR` when you use `--agent-dir`). You can change the location with `PI_CONTEXT_MODE_DIR`. The directory contains `store.db` (SQLite with WAL and FTS5), `cache/` for fetched pages, and an optional `config.json`. `config.json` is **never created automatically**; if it is missing or malformed, the defaults are used.
 
 ```json
 {
   "enabled": true,
-  "dataDir": "/ruta/absoluta/opcional",
+  "dataDir": "/optional/absolute/path",
   "routing": { "curl": true, "wget": true, "largeRead": true, "shellFetch": true },
   "compressThresholdBytes": 8192,
   "indexThresholdBytes": 5120,
@@ -114,68 +120,72 @@ Los datos viven bajo `<agent dir>/pi-context-mode/`, por defecto `~/.pi/agent/pi
 }
 ```
 
-| Clave | Default | Significado |
+| Key | Default | Meaning |
 |---|---|---|
-| `enabled` | `true` | `false` no registra herramientas, comandos ni hooks (igual que `PI_CONTEXT_MODE_DISABLED=1`) |
-| `dataDir` | `<agent dir>/pi-context-mode` | Directorio de datos absoluto; `PI_CONTEXT_MODE_DIR` tiene prioridad |
-| `routing.curl`, `routing.wget` | `true` | Bloquea `bash curl`/`wget` sin `-o`/`-O` |
-| `routing.largeRead` | `true` | Bloquea `read` sin límite de archivos de más de 1 MB |
-| `routing.shellFetch` | `true` | Bloquea `fetch(`/`requests.` inline en one-liners de `bash` con node/python |
-| `compressThresholdBytes` | `8192` | Tamaño mínimo de un resultado JSON para compactarlo |
-| `indexThresholdBytes` | `5120` | Si stdout de `pi_ctx_execute` supera esto, se indexa automáticamente |
-| `maxOutputBytes` | `30000` | Límite de truncado visible de stdout/errores para `pi_ctx_execute`, `pi_ctx_execute_file` y `pi_ctx_batch_execute` |
-| `fetchTtlHours` | `24` | TTL del caché en disco de `pi_ctx_fetch_and_index` |
-| `sandboxTimeoutMs` | `30000` | Timeout por defecto del subproceso del sandbox |
+| `enabled` | `true` | `false` registers no tools, commands, or hooks (same as `PI_CONTEXT_MODE_DISABLED=1`) |
+| `dataDir` | `<agent dir>/pi-context-mode` | Absolute data directory; `PI_CONTEXT_MODE_DIR` takes precedence |
+| `routing.curl`, `routing.wget` | `true` | Blocks `bash curl` and `wget` without `-o` or `-O` |
+| `routing.largeRead` | `true` | Blocks an unbounded `read` on files larger than 1 MB |
+| `routing.shellFetch` | `true` | Blocks inline `fetch(` and `requests.` in node/python `bash` one-liners |
+| `compressThresholdBytes` | `8192` | Minimum JSON result size to compact |
+| `indexThresholdBytes` | `5120` | If `pi_ctx_execute` stdout exceeds this, it is indexed automatically |
+| `maxOutputBytes` | `30000` | Visible truncation limit for stdout and errors from `pi_ctx_execute`, `pi_ctx_execute_file`, and `pi_ctx_batch_execute` |
+| `fetchTtlHours` | `24` | Time-to-live of the on-disk cache used by `pi_ctx_fetch_and_index` |
+| `sandboxTimeoutMs` | `30000` | Default timeout for the sandbox subprocess |
 
-### Variables de entorno
+### Environment variables
 
-- `PI_CONTEXT_MODE_DIR` — mueve el directorio de datos (y el `config.json`).
-- `PI_CONTEXT_MODE_DISABLED=1` — interruptor de apagado; el entry no registra nada ni abre el store.
-- `PI_CONTEXT_MODE_DEBUG=1` — escribe errores del fail-safe en stderr.
-- `PI_CODING_AGENT_DIR` — override del directorio de configuración de Pi; determina el `<agent dir>` por defecto (Pi lo define con `--agent-dir`).
+- `PI_CONTEXT_MODE_DIR`: moves the data directory (and its `config.json`).
+- `PI_CONTEXT_MODE_DISABLED=1`: kill switch; the entry registers nothing and does not open the store.
+- `PI_CONTEXT_MODE_DEBUG=1`: writes fail-safe errors to stderr.
+- `PI_CODING_AGENT_DIR`: overrides Pi's configuration directory and determines the default `<agent dir>` (Pi sets it with `--agent-dir`).
 
-## Compatibilidad y no interferencia
+## Compatibility and non-interference
 
-- **Sin MCP.** Todas las herramientas son nativas de Pi; no hay servidor MCP, ni entrada en `mcp.json`, ni salto de protocolo extra.
-- **Una entrada MCP vieja nunca se borra sola.** Si `~/.pi/agent/mcp.json` todavía tiene `mcpServers["open-context-mode"]` de una configuración anterior, `pi_ctx_doctor` y `/pi-ctx-doctor` lo reportan como aviso; la extensión solo lee `mcp.json` y nunca lo escribe. Borra la entrada a mano (ver [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md)).
-- **Convive con otras extensiones.** Los handlers de `tool_result` encadenan como middleware en orden de carga; esta extensión devuelve un patch parcial `{ content }` solo cuando compactó algo y `undefined` en caso contrario, así sobreviven los cambios de otras extensiones. Si el patch de otra extensión ya convirtió un JSON gigante en texto no JSON, no se vuelve a parsear. `before_agent_start` solo define su propia clave `sections["pi-context-mode"]`, preservando las demás secciones.
-- **Nunca reemplaza la compactación de Pi.** `session_before_compact` es solo observación; la extensión nunca devuelve `compaction` ni `{ cancel: true }`. El resumen de continuidad es un mensaje custom adicional no visible, entregado en el siguiente turno.
-- **Diagnósticos acotados y de solo lectura.** `pi_ctx_doctor` y `/pi-ctx-doctor` nunca crean ni modifican archivos. Los datos quedan en el directorio configurado; las filas por proyecto se identifican por el directorio del proyecto en SQLite.
+- **No MCP.** Every tool is native to Pi; there is no MCP server, no `mcp.json` entry, and no extra protocol hop.
+- **A legacy MCP entry is never removed automatically.** If `~/.pi/agent/mcp.json` still contains `mcpServers["open-context-mode"]` from an older setup, `pi_ctx_doctor` and `/pi-ctx-doctor` report it as a warning. The extension only reads `mcp.json` and never writes it. Remove the entry by hand (see [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md)).
+- **Works alongside other extensions.** `tool_result` handlers chain as middleware in load order. This extension returns a partial `{ content }` patch only when it compacted something and `undefined` otherwise, so other extensions' changes survive. If another extension's patch already turned a huge JSON result into non-JSON text, the extension does not parse it again. `before_agent_start` only sets its own key, `sections["pi-context-mode"]`, preserving other sections.
+- **Never replaces Pi's compaction.** `session_before_compact` is observation only; the extension never returns `compaction` or `{ cancel: true }`. The continuity summary is an additional hidden custom message delivered on the next turn.
+- **Scoped, read-only diagnostics.** `pi_ctx_doctor` and `/pi-ctx-doctor` never create or modify files. Data stays in the configured directory; per-project rows are identified by the project directory in SQLite.
 
-## Desarrollo
+## Development
 
-Las pruebas corren directamente sobre Node 26 (type stripping de TypeScript, sin build):
+The tests run directly on Node 26 (TypeScript type stripping, no build):
 
 ```bash
 npm test            # node --import ./tests/support/host-stub.mjs --test tests/
-node --test tests/  # también funciona: extension.test.ts importa el stub del host
+node --test tests/  # also works: extension.test.ts imports the host stub
 ```
 
-El preload `host-stub.mjs` resuelve `typebox` y `@earendil-works/pi-coding-agent` solo para tests; el código de producción toma ambos del host de Pi.
+The `host-stub.mjs` preload resolves `typebox` and `@earendil-works/pi-coding-agent` for tests only; production code gets both from the Pi host.
 
-La verificación live ejecuta un binario `pi` real en un `--agent-dir` temporal y copia `auth.json`/`models.json` en modo lectura; nunca modifica `~/.pi/agent`:
+The live check runs a real `pi` binary in a temporary `--agent-dir` and copies `auth.json` and `models.json` read-only. It never modifies `~/.pi/agent`:
 
 ```bash
 bash scripts/live-check.sh
 ```
 
-Comprueba (a) el redirect bloqueado de `bash curl`, (b) `pi_ctx_execute` devolviendo `42`, (c) un JSON grande de `bash` llegando compactado con referencia a `pi_ctx_search`, (d) una sesión de dos turnos registrando una fila de evento `compaction` en `store.db`, y (e) coexistencia con `tests/live/coexist-extension.ts` (sobreviven el sufijo `[coexist]` en resultados y la sección `other-ext` del prompt). Imprime PASS/FAIL por check y sale con error si alguno falla. Las llamadas al modelo requieren auth del proveedor; usa `--provider`/`--model` para sobrescribir los defaults de las settings copiadas o `--reuse-auth[=DIR]` para elegir el agent dir de origen.
+It verifies (a) the blocked `bash curl` redirect, (b) `pi_ctx_execute` returning `42`, (c) a large JSON result from `bash` arriving compacted with a `pi_ctx_search` reference, (d) a two-turn session recording a `compaction` event row in `store.db`, and (e) coexistence with `tests/live/coexist-extension.ts` (the `[coexist]` suffix on results and the `other-ext` prompt section survive). It prints PASS/FAIL per check and exits with an error if any check fails. Model calls need provider auth; use `--provider`/`--model` to override the defaults from the copied settings or `--reuse-auth[=DIR]` to choose the source agent directory.
 
-## Desinstalación
+## Uninstall
 
 ```bash
-pi remove npm:@zademy/pi-context-mode   # si lo instalaste desde npm
-pi remove git:github.com/zademy/pi-context-mode  # si lo instalaste desde GitHub
+pi remove npm:@zademy/pi-context-mode   # if installed from npm
+pi remove git:github.com/zademy/pi-context-mode  # if installed from GitHub
 ```
 
-Si instalaste manualmente, quita la ruta de `extensions/index.ts` del arreglo `extensions` de tu `settings.json`. Opcionalmente elimina los datos con:
+If you installed manually, remove the `extensions/index.ts` path from the `extensions` array in your `settings.json`. Optionally delete the data with:
 
 ```bash
 rm -rf "$HOME/.pi/agent/pi-context-mode"
 ```
 
-No hace falta limpiar `mcp.json`: esta extensión nunca agregó una entrada. Para deshabilitarla temporalmente sin desinstalar, exporta `PI_CONTEXT_MODE_DISABLED=1` antes de iniciar Pi o pon `"enabled": false` en `~/.pi/agent/pi-context-mode/config.json`. Más pasos en [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md).
+No `mcp.json` cleanup is needed: this extension never added an entry. To disable it temporarily without uninstalling, export `PI_CONTEXT_MODE_DISABLED=1` before starting Pi or set `"enabled": false` in `~/.pi/agent/pi-context-mode/config.json`. More steps are in [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md).
 
-## Licencia
+## Contributing
+
+Read [CONTRIBUTING.adoc](https://github.com/zademy/pi-context-mode/blob/main/CONTRIBUTING.adoc) for development setup, architecture rules, and the pull request process. By participating, you agree to follow the [Code of Conduct](https://github.com/zademy/pi-context-mode/blob/main/CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](https://github.com/zademy/pi-context-mode/blob/main/SECURITY.md), and see [CHANGELOG.md](https://github.com/zademy/pi-context-mode/blob/main/CHANGELOG.md) for release history.
+
+## License
 
 [MIT](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)

@@ -1,0 +1,165 @@
+= Contributing to pi-context-mode
+:toc: left
+:toclevels: 3
+:sectanchors:
+
+Thank you for considering a contribution to `pi-context-mode`. This project is a native extension for https://github.com/earendil-works/pi[Pi] that keeps large tool outputs out of the context window. Contributions of all sizes are welcome.
+
+== Code of Conduct
+
+By participating in this project, you agree to follow our link:CODE_OF_CONDUCT.md[Code of Conduct]. Report unacceptable behavior to the maintainers at **hello@zademy.com**.
+
+== Quick Start
+
+=== Prerequisites
+
+* **Node.js 26** or newer. The extension runs directly on Node's TypeScript type stripping and uses `node:sqlite` with FTS5 for the store.
+* **Pi 1.10+** for manual and live checks. The unit tests use a host stub and do not need Pi installed.
+* No package dependencies are required for development. The project has **zero runtime npm dependencies** and no build step.
+
+=== Setup
+
+[source,bash]
+----
+git clone https://github.com/zademy/pi-context-mode.git
+cd pi-context-mode
+npm test
+----
+
+The test command runs `node --import ./tests/support/host-stub.mjs --test tests/`. You can also run `node --test tests/` directly; `tests/extension.test.ts` imports the host stub.
+
+== Development Workflow
+
+=== Branch Naming
+
+Use a descriptive branch name with a prefix:
+
+[%header,cols="1,2,3"]
+|===
+| Prefix | Purpose | Example
+
+| `feat/` | New feature | `feat/add-tool-arg`
+| `fix/` | Bug fix | `fix/routing-redirect-message`
+| `docs/` | Documentation | `docs/english-readme`
+| `ci/` | CI and release tooling | `ci/release-notes`
+| `refactor/` | Code restructuring | `refactor/store-queries`
+| `chore/` | Maintenance | `chore/update-keywords`
+|===
+
+=== Making Changes
+
+. Branch from `develop` and open pull requests against `develop`. The `main` branch is the release branch and receives merges from `develop`.
+. Make focused commits that follow the https://www.conventionalcommits.org/[Conventional Commits] format.
+. Add or update tests for every behavior change. A bug fix should include a test that fails before the fix.
+. Keep changes small and scoped. Update the README, `docs/install.md`, or `CHANGELOG.md` when behavior or configuration changes.
+. Run `npm test` before pushing. All tests must pass.
+
+=== Commit Messages
+
+Use the Conventional Commits format:
+
+----
+<type>(<scope>): <description>
+
+[optional body]
+
+[optional footer]
+----
+
+Examples:
+
+----
+feat(tools): add source filter to pi_ctx_search
+fix(routing): keep curl commands that write to a file
+docs(readme): document the new data directory
+test(store): cover duplicate source indexing
+----
+
+== Architecture and Coding Guidelines
+
+`pi-context-mode` is deliberately small and self-contained. Keep these rules in mind when changing the source:
+
+=== Runtime and dependencies
+
+* Do not add runtime npm dependencies. Pi provides `typebox` and `@earendil-works/pi-coding-agent` from its host; `extensions/index.ts` and the tools import them as host modules. Tests resolve both through `tests/support/host-stub.mjs`.
+* Run TypeScript directly on Node 26. There is no build step and no `tsc` in the toolchain; use syntax supported by Node's type stripping.
+* Use `node:` built-in modules. Open the SQLite store lazily and guard `node:sqlite` so the extension still loads when the module is unavailable.
+* Respect the environment switches: `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED=1`, `PI_CONTEXT_MODE_DEBUG=1`, and `PI_CODING_AGENT_DIR`. `loadConfig` must never create or rewrite `config.json`.
+
+=== Naming and compatibility
+
+* Keep the public tool names on the `pi_ctx_*` pattern and the slash commands on `/pi-ctx-doctor` and `/pi-ctx-stats`. Do not register built-in tool names.
+* Hooks must return `undefined` when they have nothing to change, so patches from other Pi extensions can chain safely.
+* The extension must never write to `~/.pi/agent/settings.json` or `~/.pi/agent/mcp.json`. `pi_ctx_doctor` and `/pi-ctx-doctor` are read-only and only report a leftover `mcpServers["open-context-mode"]` entry.
+* Wrap every hook body and tool `execute` in the fail-safe helper. An internal error must degrade to doing nothing or return a readable tool error, never break a Pi turn.
+
+=== Data and security
+
+* The data directory contains a SQLite store (`store.db`), fetched-page cache, and an optional `config.json`. Tests must use temporary directories and must never read or write the real `~/.pi/agent` directory.
+* Treat `pi_ctx_fetch_and_index` URLs as untrusted. The fetch path uses HTTP(S), has a timeout, and is not hardened against SSRF; do not add automatic URL expansion from page content.
+* The sandbox runs caller-provided code and shell commands with the user's OS permissions. Keep secret environment variables scrubbed and keep timeouts and process-group cleanup in place.
+* Never commit credentials, tokens, or local data files.
+
+=== Testing
+
+Tests use Node's built-in test runner (`node:test` and `node:assert/strict`). Put tests in `tests/` and name them after the module under test. Use temporary directories for the store, cache, and configuration, and restore any environment variables you change.
+
+[source,bash]
+----
+# Run the full unit suite
+npm test
+
+# Run a single test file
+node --import ./tests/support/host-stub.mjs --test tests/routing.test.ts
+----
+
+The live check runs a real `pi` binary against a temporary `--agent-dir`, copies `auth.json` and `models.json` read-only, and never modifies `~/.pi/agent`:
+
+[source,bash]
+----
+bash scripts/live-check.sh
+----
+
+The live check needs provider auth and makes real model calls. It is optional for documentation-only and unit-level changes.
+
+== Project Structure
+
+[source]
+----
+extensions/       Pi extension entry, hooks, and tool schemas
+src/              Config, routing, sandbox, fetch, storage, search, compression, session, and doctor logic
+src/tools/        Tool runners behind the pi_ctx_* registrations
+tests/            node:test suite, host stub, and live-check extension
+tests/live/       Coexistence extension used by the live check
+scripts/          Live check and documentation tooling
+docs/             Installation guide and design notes
+----
+
+== Reporting Bugs and Requesting Features
+
+Search the existing https://github.com/zademy/pi-context-mode/issues[GitHub Issues] before opening a new one. Include:
+
+* Steps to reproduce, expected behavior, and actual behavior.
+* Your Pi version, Node version, and operating system.
+* Relevant tool output or logs. Run with `PI_CONTEXT_MODE_DEBUG=1` to surface fail-safe errors on stderr.
+* A minimal example of the command, file, or tool call involved.
+
+For feature requests, describe the problem you are trying to solve and how the existing `pi_ctx_*` tools fall short.
+
+== Submitting a Pull Request
+
+. Push your branch to your fork.
+. Open a Pull Request against the `develop` branch.
+. Describe what changed, why it changed, and how you tested it.
+. Make sure `npm test` passes.
+. Keep the pull request focused. Split unrelated changes into separate pull requests.
+
+Reviewers check correctness, test coverage, fail-safe behavior, compatibility with other Pi extensions, and that no secrets or real agent configuration are committed.
+
+== Security Vulnerabilities
+
+**Do not file a public issue for security vulnerabilities.** Report them privately through GitHub's private vulnerability reporting as described in link:SECURITY.md[SECURITY.md].
+
+== License
+
+By contributing, you agree that your contributions will be licensed under the link:LICENSE[MIT License].
