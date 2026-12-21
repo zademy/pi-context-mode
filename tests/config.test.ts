@@ -16,10 +16,10 @@ function writeConfigFile(dataDir: string, content: string): void {
   writeFileSync(join(dataDir, "config.json"), content, "utf8");
 }
 
-test("default dataDir is join(agentDir, 'context-mode') using PI_CODING_AGENT_DIR", (t) => {
+test("default dataDir is join(agentDir, 'pi-context-mode') using PI_CODING_AGENT_DIR", (t) => {
   const agentDir = makeTempDir(t);
   const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
-  assert.equal(config.dataDir, join(agentDir, "context-mode"));
+  assert.equal(config.dataDir, join(agentDir, "pi-context-mode"));
 });
 
 test("default dataDir falls back to ~/.pi/agent when PI_CODING_AGENT_DIR is unset", (t) => {
@@ -31,8 +31,8 @@ test("default dataDir falls back to ~/.pi/agent when PI_CODING_AGENT_DIR is unse
   try {
     assert.equal(homedir(), tempHome);
     const config = loadConfig({});
-    assert.equal(config.dataDir, join(tempHome, ".pi", "agent", "context-mode"));
-    assert.equal(existsSync(join(tempHome, ".pi", "agent", "context-mode")), false);
+    assert.equal(config.dataDir, join(tempHome, ".pi", "agent", "pi-context-mode"));
+    assert.equal(existsSync(join(tempHome, ".pi", "agent", "pi-context-mode")), false);
   } finally {
     if (previousHome === undefined) {
       delete process.env.HOME;
@@ -74,7 +74,7 @@ test("defaults match the plan", (t) => {
 
 test("missing config file returns defaults without creating anything", (t) => {
   const agentDir = makeTempDir(t);
-  const dataDir = join(agentDir, "context-mode");
+  const dataDir = join(agentDir, "pi-context-mode");
   const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
   assert.equal(config.compressThresholdBytes, 8192);
   assert.equal(existsSync(dataDir), false);
@@ -83,7 +83,7 @@ test("missing config file returns defaults without creating anything", (t) => {
 
 test("malformed JSON config file returns defaults", (t) => {
   const agentDir = makeTempDir(t);
-  const dataDir = join(agentDir, "context-mode");
+  const dataDir = join(agentDir, "pi-context-mode");
   writeConfigFile(dataDir, "{ not valid json");
   const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
   assert.equal(config.compressThresholdBytes, 8192);
@@ -92,7 +92,7 @@ test("malformed JSON config file returns defaults", (t) => {
 
 test("config file overrides top-level keys and merges routing key-by-key", (t) => {
   const agentDir = makeTempDir(t);
-  const dataDir = join(agentDir, "context-mode");
+  const dataDir = join(agentDir, "pi-context-mode");
   writeConfigFile(
     dataDir,
     JSON.stringify({ compressThresholdBytes: 1024, fetchTtlHours: 6, routing: { curl: false, shellFetch: false } }),
@@ -106,7 +106,7 @@ test("config file overrides top-level keys and merges routing key-by-key", (t) =
 
 test("config file enabled: false disables the extension", (t) => {
   const agentDir = makeTempDir(t);
-  const dataDir = join(agentDir, "context-mode");
+  const dataDir = join(agentDir, "pi-context-mode");
   writeConfigFile(dataDir, JSON.stringify({ enabled: false }));
   const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
   assert.equal(config.enabled, false);
@@ -114,7 +114,7 @@ test("config file enabled: false disables the extension", (t) => {
 
 test("PI_CONTEXT_MODE_DISABLED=1 wins over enabled: true in config file", (t) => {
   const agentDir = makeTempDir(t);
-  const dataDir = join(agentDir, "context-mode");
+  const dataDir = join(agentDir, "pi-context-mode");
   writeConfigFile(dataDir, JSON.stringify({ enabled: true }));
   const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir, PI_CONTEXT_MODE_DISABLED: "1" });
   assert.equal(config.enabled, false);

@@ -24,6 +24,11 @@ jobs:
           fetch-depth: 0
           fetch-tags: true
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          registry-url: "https://registry.npmjs.org"
+
       - name: Obtener versión
         id: ver
         run: echo "version=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
@@ -52,3 +57,19 @@ jobs:
             echo "$NOTES"
           } > release-notes.md
           gh release edit "$VERSION" --notes-file release-notes.md
+
+      - name: Publicar en npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "NPM_TOKEN no configurado; salto la publicación en npm"
+            exit 0
+          fi
+          PKG_VERSION="${VERSION#v}"
+          if npm view "@zademy/pi-context-mode@$PKG_VERSION" version >/dev/null 2>&1; then
+            echo "La versión $PKG_VERSION ya está publicada en npm"
+            exit 0
+          fi
+          npm publish --access public
