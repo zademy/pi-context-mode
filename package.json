@@ -2,7 +2,7 @@
   "name": "@zademy/pi-context-mode",
   "version": "0.1.1",
   "type": "module",
-  "description": "Extensión nativa de Pi que mantiene las salidas grandes fuera del contexto: 9 herramientas pi_ctx_*, compresión JSON, memoria de sesión en SQLite y hooks nativos.",
+  "description": "Native Pi extension that keeps large outputs out of context: 9 pi_ctx_* tools, JSON compaction, SQLite session memory, and native hooks.",
   "license": "MIT",
   "author": "Zademy",
   "keywords": [
