@@ -82,12 +82,14 @@ async function executeTool(
   name: ToolName,
   params: Record<string, unknown>,
   runtime: PiRuntime,
-): Promise<{ content: Array<{ type: "text"; text: string }>; details: { ok: boolean } }> {
+): Promise<{ content: Array<{ type: "text"; text: string }>; details: { ok: boolean }; isError: boolean }> {
   const result = await failSafe(`tool ${name}`, () => RUNNERS[name](params ?? {}, runtime));
   const value: ToolResult = result ?? { text: `${name}: internal error`, isError: true };
+  const isError = value.isError === true;
   return {
     content: [{ type: "text", text: value.text }],
-    details: { ok: !value.isError },
+    details: { ok: !isError },
+    isError,
   };
 }
 

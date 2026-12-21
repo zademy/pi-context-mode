@@ -7,6 +7,7 @@
 export interface FakeToolResult {
   content: Array<{ type: string; text?: string }>;
   details?: { ok?: boolean; [key: string]: unknown };
+  isError?: boolean;
 }
 
 export interface FakeToolDefinition {

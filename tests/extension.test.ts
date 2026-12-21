@@ -17,7 +17,7 @@ import { PiRuntime, registerHooks } from "../extensions/hooks.ts";
 import { FakePi } from "./support/fake-pi.ts";
 
 type TextBlock = { type: string; text?: string };
-type ToolCallReturn = { content: TextBlock[]; details?: { ok?: boolean } };
+type ToolCallReturn = { content: TextBlock[]; details?: { ok?: boolean }; isError?: boolean };
 
 function resultText(result: ToolCallReturn): string {
   return result.content.map((block) => block.text ?? "").join("\n");
@@ -187,6 +187,7 @@ test("entry tools and commands use the session env with the store opened lazily 
   // Before session_start the store is still closed: readable error, no throw.
   const beforeStart = await pi.tools.get("pi_ctx_stats")!.execute("call-0", {});
   assert.equal(beforeStart.details?.ok, false);
+  assert.equal(beforeStart.isError, true);
   assert.match(resultText(beforeStart), /node:sqlite/);
 
   await pi.emit("session_start", { type: "session_start", reason: "startup" });
@@ -197,8 +198,10 @@ test("entry tools and commands use the session env with the store opened lazily 
     source: "notes",
   });
   assert.equal(indexed.details?.ok, true, resultText(indexed));
+  assert.equal(indexed.isError, false);
   const found = await pi.tools.get("pi_ctx_search")!.execute("call-2", { queries: "alpha" });
   assert.equal(found.details?.ok, true, resultText(found));
+  assert.equal(found.isError, false);
   assert.match(resultText(found), /notes/);
 
   const ctx = pi.context();
