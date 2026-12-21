@@ -43,20 +43,19 @@ jobs:
             echo "El release $VERSION ya existe, no hago nada"
             exit 0
           fi
-          gh release create "$VERSION" --target "$SHA" --generate-notes --latest
-          # --generate-notes solo lista PRs; este repo empuja directo a main,
-          # así que la lista de commits se genera con git log entre tags.
+          # Notas propias: lista de commits desde el tag anterior (o todo el
+          # historial en el primer release), con el hash enlazable por GitHub.
           PREV=$(git describe --tags --abbrev=0 "$SHA"^ 2>/dev/null || true)
-          [ -z "$PREV" ] && { echo "Sin tag previo, dejo las notas nativas"; exit 0; }
-          NOTES=$(gh release view "$VERSION" --json body -q .body)
+          RANGO="${PREV:+$PREV..}$SHA"
           {
-            echo "## Commits desde $PREV"
+            echo "## Commits incluidos"
             echo
-            git log --no-merges --format='- %s (%h)' "${PREV}..${SHA}"
+            git log --pretty=format:'- %s (%h)' "$RANGO"
             echo
-            echo "$NOTES"
+            echo
+            echo "**Full Changelog**: https://github.com/${GITHUB_REPOSITORY}/commits/$VERSION"
           } > release-notes.md
-          gh release edit "$VERSION" --notes-file release-notes.md
+          gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file release-notes.md --latest
 
       - name: Publicar en npm
         env:

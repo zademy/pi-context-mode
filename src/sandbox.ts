@@ -76,6 +76,9 @@ const SCRIPT_FILENAME: Record<Language, string> = {
 };
 
 const SECRET_ENV_KEY = /(KEY|TOKEN|SECRET|PASSWORD)/i;
+// Node 26 colorizes console.log when FORCE_COLOR is set (npm sets it for
+// lifecycle scripts in a TTY); sandbox output must stay plain text.
+const COLOR_ENV_KEY = /^(FORCE_COLOR|CLICOLOR_FORCE)$/i;
 
 export function detectRuntimes(env: NodeJS.ProcessEnv = process.env): Record<Language, string | null> {
   const probed = new Map<string, boolean>();
@@ -281,7 +284,7 @@ function isSupportedLanguage(language: string): language is Language {
 function scrubEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const cleaned: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(env)) {
-    if (value === undefined || SECRET_ENV_KEY.test(key)) continue;
+    if (value === undefined || SECRET_ENV_KEY.test(key) || COLOR_ENV_KEY.test(key)) continue;
     cleaned[key] = value;
   }
   return cleaned;

@@ -1,11 +1,18 @@
 {
   "name": "@zademy/pi-context-mode",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Extensión nativa de Pi que mantiene las salidas grandes fuera del contexto: 9 herramientas pi_ctx_*, compresión JSON, memoria de sesión en SQLite y hooks nativos.",
   "license": "MIT",
   "author": "Zademy",
-  "keywords": ["pi-package", "pi", "context-window", "sqlite", "fts5", "extension"],
+  "keywords": [
+    "pi-package",
+    "pi",
+    "context-window",
+    "sqlite",
+    "fts5",
+    "extension"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/zademy/pi-context-mode.git"
@@ -23,7 +30,9 @@
     "docs/install.md"
   ],
   "pi": {
-    "extensions": ["./extensions/index.ts"]
+    "extensions": [
+      "./extensions/index.ts"
+    ]
   },
   "scripts": {
     "test": "node --import ./tests/support/host-stub.mjs --test tests/",
