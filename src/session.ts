@@ -17,6 +17,7 @@ export interface SnapshotLimits {
 
 export interface EventSearchOptions {
   session?: string;
+  mode?: "and" | "or";
   limit?: number;
 }
 
@@ -116,15 +117,16 @@ export class SessionLog {
     }
     const limit = normalizeLimit(opts.limit);
     const session = normalizeSession(opts.session);
+    const mode = opts.mode === "or" ? "or" : "and";
     const groups = cleanQueries.map(tokenizeQuery);
     const needles = groups.flat();
     if (groups.some((tokens) => tokens.length === 0)) {
-      return this.searchEventsLike(projectId, cleanQueries, { limit, session });
+      return this.searchEventsLike(projectId, cleanQueries, { limit, session, mode });
     }
     try {
-      return this.searchEventsFts(projectId, buildMatcher(groups, "and"), needles, { limit, session });
+      return this.searchEventsFts(projectId, buildMatcher(groups, mode), needles, { limit, session });
     } catch {
-      return this.searchEventsLike(projectId, cleanQueries, { limit, session });
+      return this.searchEventsLike(projectId, cleanQueries, { limit, session, mode });
     }
   }
 
@@ -200,7 +202,7 @@ export class SessionLog {
   private searchEventsLike(
     projectId: number,
     queries: string[],
-    opts: { limit: number; session?: string },
+    opts: { limit: number; session?: string; mode: "and" | "or" },
   ): SearchHit[] {
     const params: unknown[] = [projectId];
     let sql = "SELECT session_id AS session_id, text AS text, source AS source, ts AS ts FROM events WHERE project_id = ?";
@@ -216,7 +218,7 @@ export class SessionLog {
       });
       return `(${parts.join(" AND ")})`;
     });
-    sql += ` AND (${clauses.join(" AND ")})`;
+    sql += ` AND (${clauses.join(opts.mode === "or" ? " OR " : " AND ")})`;
     sql += " ORDER BY ts DESC, id DESC LIMIT ?";
     params.push(opts.limit);
     const rows = this.db.prepare(sql).all(...params) as EventRow[];

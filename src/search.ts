@@ -6,6 +6,7 @@ export interface SearchAllOptions {
   source?: string;
   sort?: "relevance" | "timeline";
   session?: string;
+  mode?: "and" | "or";
   limit?: number;
 }
 
@@ -20,8 +21,8 @@ export function searchAll(
     return [];
   }
   const limit = normalizeLimit(opts.limit);
-  const contentHits = content.searchContent(cleanQueries, { source: opts.source, limit });
-  const eventHits = sessions.searchEvents(cleanQueries, { session: opts.session, limit });
+  const contentHits = content.searchContent(cleanQueries, { source: opts.source, mode: opts.mode, limit });
+  const eventHits = sessions.searchEvents(cleanQueries, { session: opts.session, mode: opts.mode, limit });
   const merged = opts.sort === "timeline" ? byTimeline(contentHits, eventHits) : byRank(contentHits, eventHits);
   return dedupe(merged).slice(0, limit);
 }
