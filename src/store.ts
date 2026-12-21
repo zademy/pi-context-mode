@@ -261,18 +261,18 @@ export class ContentStore {
   }
 }
 
-function normalizeLimit(limit: number | undefined): number {
+export function normalizeLimit(limit: number | undefined): number {
   if (typeof limit !== "number" || !Number.isFinite(limit) || limit <= 0) {
     return DEFAULT_LIMIT;
   }
   return Math.floor(limit);
 }
 
-function tokenizeQuery(query: string): string[] {
+export function tokenizeQuery(query: string): string[] {
   return query.match(TOKEN_PATTERN) ?? [];
 }
 
-function buildMatcher(groups: string[][], mode: "and" | "or"): string {
+export function buildMatcher(groups: string[][], mode: "and" | "or"): string {
   const join = mode === "or" ? " OR " : " AND ";
   const terms = groups.map((tokens) => {
     const quoted = tokens.map((token) => `"${token.replace(/"/g, '""')}"*`);
@@ -281,11 +281,11 @@ function buildMatcher(groups: string[][], mode: "and" | "or"): string {
   return terms.join(join);
 }
 
-function escapeLike(value: string): string {
+export function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
-function buildSnippet(text: string, needles: string[]): string {
+export function buildSnippet(text: string, needles: string[]): string {
   const lower = text.toLowerCase();
   let position = -1;
   let matchLength = 0;
