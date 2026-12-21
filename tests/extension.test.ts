@@ -1,0 +1,595 @@
+import "./support/host-stub.mjs";
+import { test } from "node:test";
+import type { TestContext } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
+import type { SessionLog } from "../src/session.ts";
+import type { ContentStore } from "../src/store.ts";
+import { routingText } from "../src/prompt.ts";
+import { TOOL_DESCRIPTIONS, TOOL_GUIDELINES, TOOL_NAMES, TOOL_SNIPPETS } from "../src/tools/meta.ts";
+import { PiRuntime, registerHooks } from "../extensions/hooks.ts";
+import { FakePi } from "./support/fake-pi.ts";
+
+type TextBlock = { type: string; text?: string };
+type ToolCallReturn = { content: TextBlock[]; details?: { ok?: boolean } };
+
+function resultText(result: ToolCallReturn): string {
+  return result.content.map((block) => block.text ?? "").join("\n");
+}
+
+function setEnv(t: TestContext, values: Record<string, string | undefined>): void {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(values)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) {
+      delete process.env[key];
+    } else {
+      process.env[key] = value;
+    }
+  }
+  t.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
+}
+
+interface EntryDirs {
+  root: string;
+  dataDir: string;
+  projectDir: string;
+  agentDir: string;
+}
+
+function makeEntryDirs(t: TestContext, prefix = "pi-ctx-entry-"): EntryDirs {
+  const root = mkdtempSync(join(tmpdir(), prefix));
+  const dataDir = join(root, "data");
+  const projectDir = join(root, "project");
+  const agentDir = join(root, "agent");
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(projectDir, { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  return { root, dataDir, projectDir, agentDir };
+}
+
+async function loadEntry(): Promise<(pi: ExtensionAPI) => void> {
+  const mod = await import("../extensions/index.ts");
+  return mod.default;
+}
+
+async function makeRuntime(t: TestContext, overrides: Partial<Config> = {}): Promise<PiRuntime> {
+  const root = mkdtempSync(join(tmpdir(), "pi-ctx-ext-"));
+  const dataDir = join(root, "data");
+  const projectDir = join(root, "project");
+  const agentDir = join(root, "agent");
+  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(projectDir, { recursive: true });
+  mkdirSync(agentDir, { recursive: true });
+  const config: Config = { ...DEFAULT_CONFIG, dataDir, ...overrides };
+  const runtime = new PiRuntime(config, { projectDir, agentDir });
+  t.after(() => {
+    runtime.close();
+    rmSync(root, { recursive: true, force: true });
+  });
+  return runtime;
+}
+
+function largeJsonArray(count = 50): string {
+  return JSON.stringify(
+    Array.from({ length: count }, (_, i) => ({
+      index: i,
+      token: `zq${i}needle`,
+      note: `payload record ${i} ${"padding ".repeat(120)}`,
+    })),
+  );
+}
+
+function eventPayload(toolName: string, input: Record<string, unknown>, content: TextBlock[], isError = false) {
+  return { type: "tool_result", toolName, toolCallId: `${toolName}-call`, input, content, isError };
+}
+
+// --- entry wiring ---------------------------------------------------------
+
+test("entry with PI_CONTEXT_MODE_DISABLED=1 registers no tools, commands or hooks", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-disabled-");
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: "1",
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s1" });
+
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+
+  assert.equal(pi.tools.size, 0);
+  assert.equal(pi.commands.size, 0);
+  assert.equal(pi.handlers.size, 0);
+  assert.equal(existsSync(join(dirs.dataDir, "store.db")), false, "disabled entry must not open a store");
+});
+
+test("entry with enabled: false in config.json registers nothing", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-config-off-");
+  writeFileSync(join(dirs.dataDir, "config.json"), JSON.stringify({ enabled: false }));
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s1" });
+
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+
+  assert.equal(pi.tools.size, 0);
+  assert.equal(pi.commands.size, 0);
+  assert.equal(pi.handlers.size, 0);
+});
+
+test("enabled entry registers the nine pi_ctx_* tools and the two pi-ctx-* commands", async (t) => {
+  const dirs = makeEntryDirs(t);
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s1" });
+
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+
+  assert.deepEqual([...pi.tools.keys()].sort(), [...TOOL_NAMES].sort());
+  assert.equal(pi.tools.size, 9);
+  assert.deepEqual([...pi.commands.keys()].sort(), ["pi-ctx-doctor", "pi-ctx-stats"]);
+  for (const name of TOOL_NAMES) {
+    const tool = pi.tools.get(name);
+    assert.ok(tool, `${name} was not registered`);
+    assert.ok(typeof tool.label === "string" && tool.label.trim() !== "", `${name} needs a label`);
+    assert.equal(tool.description, TOOL_DESCRIPTIONS[name]);
+    assert.equal(tool.promptSnippet, TOOL_SNIPPETS[name]);
+    assert.deepEqual(tool.promptGuidelines, TOOL_GUIDELINES[name]);
+    assert.notEqual(tool.parameters, undefined);
+    assert.equal(typeof tool.execute, "function");
+  }
+  assert.equal(pi.tools.get("pi_ctx_index")?.executionMode, "sequential");
+  assert.equal(pi.tools.get("pi_ctx_purge")?.executionMode, "sequential");
+  for (const name of TOOL_NAMES) {
+    if (name === "pi_ctx_index" || name === "pi_ctx_purge") continue;
+    assert.equal(pi.tools.get(name)?.executionMode, undefined, `${name} should use the default mode`);
+  }
+  for (const builtin of ["bash", "read", "write", "edit", "grep", "find", "ls"]) {
+    assert.equal(pi.tools.has(builtin), false, `must never register built-in ${builtin}`);
+  }
+});
+
+test("entry tools and commands use the session env with the store opened lazily on session_start", async (t) => {
+  const dirs = makeEntryDirs(t);
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s-entry" });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+
+  // Before session_start the store is still closed: readable error, no throw.
+  const beforeStart = await pi.tools.get("pi_ctx_stats")!.execute("call-0", {});
+  assert.equal(beforeStart.details?.ok, false);
+  assert.match(resultText(beforeStart), /node:sqlite/);
+
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  assert.equal(existsSync(join(dirs.dataDir, "store.db")), true);
+
+  const indexed = await pi.tools.get("pi_ctx_index")!.execute("call-1", {
+    content: "alpha beta gamma",
+    source: "notes",
+  });
+  assert.equal(indexed.details?.ok, true, resultText(indexed));
+  const found = await pi.tools.get("pi_ctx_search")!.execute("call-2", { queries: "alpha" });
+  assert.equal(found.details?.ok, true, resultText(found));
+  assert.match(resultText(found), /notes/);
+
+  const ctx = pi.context();
+  await pi.commands.get("pi-ctx-doctor")!.handler("", ctx);
+  const doctor = pi.notifications.at(-1);
+  assert.equal(doctor?.type, "info");
+  assert.match(doctor?.message ?? "", /node:sqlite/);
+  assert.ok(doctor?.message.includes(dirs.agentDir), "doctor must read mcp.json from PI_CODING_AGENT_DIR");
+
+  await pi.commands.get("pi-ctx-stats")!.handler("", ctx);
+  const stats = pi.notifications.at(-1);
+  assert.equal(stats?.type, "info");
+  assert.match(stats?.message ?? "", /chunks: 1/);
+});
+
+// --- hooks ----------------------------------------------------------------
+
+test("tool_call blocks bash curl with a pi_ctx_fetch_and_index redirect and allows pi_ctx tools", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+
+  const denied = await pi.emit<{ block?: boolean; reason?: string }>("tool_call", {
+    type: "tool_call",
+    toolName: "bash",
+    toolCallId: "c1",
+    input: { command: "curl https://x" },
+  });
+  assert.equal(denied?.block, true);
+  assert.match(denied?.reason ?? "", /pi_ctx_fetch_and_index/);
+
+  const allowed = await pi.emit("tool_call", {
+    type: "tool_call",
+    toolName: "pi_ctx_execute",
+    toolCallId: "c2",
+    input: { language: "javascript", code: "console.log(1)" },
+  });
+  assert.equal(allowed, undefined);
+});
+
+test("tool_result compacts an oversized JSON bash result and keeps the raw JSON searchable", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const raw = largeJsonArray();
+  const patch = await pi.emit<{ content?: TextBlock[] }>(
+    "tool_result",
+    eventPayload("bash", { command: "cat data.json" }, [{ type: "text", text: raw }]),
+  );
+
+  assert.ok(patch?.content, "expected a content patch for the oversized JSON result");
+  assert.equal(patch.content!.length, 1);
+  assert.equal(patch.content![0].type, "text");
+  const text = patch.content![0].text ?? "";
+  assert.ok(text.includes("JSON array (50 items)"));
+  assert.ok(text.includes("pi_ctx_search"));
+  assert.ok(Buffer.byteLength(text, "utf8") < Buffer.byteLength(raw, "utf8"));
+
+  const hits = runtime.env.store!.searchContent(["zq42needle"]);
+  assert.ok(hits.length >= 1, "the raw JSON must be stored and searchable");
+  const timeline = runtime.env.sessions!.timeline({ session: "s1" });
+  assert.ok(timeline.some((hit) => hit.snippet.includes("cat data.json")), "bash command fact must be recorded");
+});
+
+test("tool_result returns undefined for small, non-JSON and image-only results", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const small = await pi.emit(
+    "tool_result",
+    eventPayload("read", { path: "a.ts" }, [{ type: "text", text: "small result" }]),
+  );
+  assert.equal(small, undefined);
+
+  const bigPlain = await pi.emit(
+    "tool_result",
+    eventPayload("bash", { command: "cat big.log" }, [{ type: "text", text: "x".repeat(20_000) }]),
+  );
+  assert.equal(bigPlain, undefined);
+
+  const imageOnly = await pi.emit(
+    "tool_result",
+    eventPayload("bash", { command: "screenshot" }, [{ type: "image", data: "aGVsbG8=" }]),
+  );
+  assert.equal(imageOnly, undefined);
+});
+
+test("tool_result never compacts our own pi_ctx_* results but still records errors", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const raw = largeJsonArray();
+  const own = await pi.emit(
+    "tool_result",
+    eventPayload("pi_ctx_search", { queries: ["x"] }, [{ type: "text", text: raw }]),
+  );
+  assert.equal(own, undefined);
+
+  const errored = await pi.emit(
+    "tool_result",
+    eventPayload("pi_ctx_search", { queries: ["x"] }, [{ type: "text", text: "pi_ctx_search: store unavailable" }], true),
+  );
+  assert.equal(errored, undefined);
+
+  const errors = runtime.env.sessions!.timeline({ session: "s1" }).filter((hit) => hit.snippet.includes("pi_ctx_search"));
+  assert.ok(errors.length >= 1, "pi_ctx_* tool errors must be recorded");
+});
+
+test("tool_result internal failures resolve to undefined instead of rejecting", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const raw = largeJsonArray();
+
+  // A store that throws must not break the hook.
+  const realStore = runtime.env.store!;
+  runtime.env.store = {
+    index() {
+      throw new Error("store index boom");
+    },
+    searchContent() {
+      throw new Error("store search boom");
+    },
+  } as unknown as ContentStore;
+  const withBrokenStore = await pi.emit(
+    "tool_result",
+    eventPayload("bash", { command: "cat data.json" }, [{ type: "text", text: raw }]),
+  );
+  assert.equal(withBrokenStore, undefined);
+  runtime.env.store = realStore;
+
+  // A session log that throws must not break the hook either.
+  runtime.env.sessions = {
+    record() {
+      throw new Error("session record boom");
+    },
+    snapshot() {
+      throw new Error("session snapshot boom");
+    },
+  } as unknown as SessionLog;
+  const withBrokenSessions = await pi.emit(
+    "tool_result",
+    eventPayload("bash", { command: "cat data.json" }, [{ type: "text", text: raw }]),
+  );
+  assert.equal(withBrokenSessions, undefined);
+});
+
+test("tool_result preserves another extension's patch when ours has nothing to compact", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const coexist = (content: TextBlock[]): TextBlock[] =>
+    content.map((block) => (block.type === "text" ? { ...block, text: `${block.text ?? ""} [coexist]` } : block));
+  pi.on("tool_result", async (event) => {
+    const payload = event as { content?: TextBlock[] };
+    return { content: coexist(payload.content ?? []) };
+  });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+
+  const combined = await pi.emit<{ content?: TextBlock[] }>(
+    "tool_result",
+    eventPayload("read", { path: "a.ts" }, [{ type: "text", text: "small result" }]),
+  );
+  assert.deepEqual(combined?.content, [{ type: "text", text: "small result [coexist]" }]);
+
+  // Already-patched oversized JSON is no longer valid JSON: ours adds no patch,
+  // so the earlier extension's content survives untouched (no patch returned).
+  const solo = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(solo as unknown as ExtensionAPI, runtime.env, runtime);
+  const alreadyPatched: TextBlock[] = [{ type: "text", text: `${largeJsonArray()}\n[coexist]` }];
+  const passthrough = await solo.emit(
+    "tool_result",
+    eventPayload("bash", { command: "cat data.json" }, alreadyPatched),
+  );
+  assert.equal(passthrough, undefined);
+});
+
+test("before_agent_start sets the pi-context-mode section and preserves other sections", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+
+  const event = {
+    type: "before_agent_start",
+    messageType: "user",
+    prompt: "hello",
+    systemPromptOptions: { sections: { other: "keep me" }, selectedTools: [] },
+  };
+  const result = await pi.emit("before_agent_start", event);
+
+  assert.equal(result, undefined);
+  assert.equal(event.systemPromptOptions.sections["pi-context-mode"], routingText());
+  assert.equal(event.systemPromptOptions.sections["other"], "keep me");
+});
+
+test("message_end records user prompt text blocks only, capped at 500 chars", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  await pi.emit("message_end", {
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "text", text: "assistant text must not be recorded" }],
+      timestamp: 1,
+    },
+  });
+
+  const long = "x".repeat(700);
+  await pi.emit("message_end", {
+    type: "message_end",
+    message: {
+      role: "user",
+      content: [
+        { type: "text", text: "first line" },
+        { type: "image", data: "aGVsbG8=" },
+        { type: "text", text: long },
+      ],
+      timestamp: 2,
+    },
+  });
+
+  const rows = runtime.env.db!.prepare("SELECT text FROM events WHERE kind = 'prompt'").all() as Array<{ text: string }>;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].text.length, 500);
+  assert.ok(rows[0].text.startsWith("first line\n"));
+  assert.equal(rows[0].text.includes("assistant"), false);
+});
+
+test("session_compact in an empty session records a marker and sends no message", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const result = await pi.emit("session_compact", { type: "session_compact", reason: "manual" });
+
+  assert.equal(result, undefined);
+  assert.equal(pi.messages.length, 0);
+  const timeline = runtime.env.sessions!.timeline({ session: "s1" });
+  assert.ok(timeline.some((hit) => hit.snippet.includes("compacted")), "compaction marker must be recorded");
+});
+
+test("session_compact after a prompt and an error sends the snapshot as a pi-context-mode message", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  await pi.emit("message_end", {
+    type: "message_end",
+    message: {
+      role: "user",
+      content: [{ type: "text", text: "fix the flaky build" }],
+      timestamp: 1,
+    },
+  });
+  await pi.emit(
+    "tool_result",
+    eventPayload("bash", { command: "git fetch" }, [{ type: "text", text: "fatal: unable to access repository" }], true),
+  );
+  await pi.emit("session_compact", { type: "session_compact", reason: "threshold" });
+
+  assert.equal(pi.messages.length, 1);
+  const sent = pi.messages[0];
+  assert.equal(sent.message.customType, "pi-context-mode");
+  assert.equal(sent.message.display, false);
+  assert.deepEqual(sent.message.details, { source: "compaction-snapshot" });
+  const content = String(sent.message.content);
+  assert.ok(content.includes("fix the flaky build"), content);
+  assert.ok(content.includes("fatal: unable to access repository"), content);
+  assert.equal(sent.options.deliverAs, "nextTurn");
+
+  const errors = runtime.env.sessions!.searchEvents(["fatal"], { session: "s1" });
+  assert.ok(errors.length >= 1, "tool error must be recorded as a session event");
+});
+
+test("tool_result records write/edit paths as file_edit events", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const patch = await pi.emit(
+    "tool_result",
+    eventPayload("edit", { path: "src/app.ts" }, [{ type: "text", text: "Successfully replaced 1 block(s)" }]),
+  );
+  assert.equal(patch, undefined);
+
+  const files = runtime.env.sessions!.timeline({ session: "s1" }).filter((hit) => hit.snippet.includes("src/app.ts"));
+  assert.ok(files.length >= 1, "edit path must be recorded as a file_edit event");
+});
+
+test("session_before_compact only records a marker and never returns a compaction or cancel", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  await runtime.open("s1", runtime.env.projectDir);
+
+  const result = await pi.emit("session_before_compact", { type: "session_before_compact", reason: "overflow" });
+
+  assert.equal(result, undefined);
+  const timeline = runtime.env.sessions!.timeline({ session: "s1" });
+  assert.ok(timeline.some((hit) => hit.snippet.includes("compaction")));
+});
+
+test("session_start resolves the session id with a default fallback and opens the temp store", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "resolved-session", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  assert.equal(runtime.env.sessionId, "resolved-session");
+  assert.notEqual(runtime.env.store, null);
+  assert.notEqual(runtime.env.sessions, null);
+  assert.notEqual(runtime.env.db, null);
+  assert.equal(existsSync(join(runtime.env.config.dataDir, "store.db")), true);
+
+  pi.sessionManager = undefined;
+  await pi.emit("session_start", { type: "session_start", reason: "reload" });
+  assert.equal(runtime.env.sessionId, "default");
+
+  pi.sessionManager = {
+    getSessionId: () => {
+      throw new Error("no session id");
+    },
+  };
+  await pi.emit("session_start", { type: "session_start", reason: "resume" });
+  assert.equal(runtime.env.sessionId, "default");
+});
+
+test("session_shutdown closes the db once and stays guarded on repeat calls", async (t) => {
+  const runtime = await makeRuntime(t);
+  const pi = new FakePi({ sessionId: "s1", cwd: runtime.env.projectDir });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  assert.notEqual(runtime.env.store, null);
+
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+  assert.equal(runtime.env.store, null);
+  assert.equal(runtime.env.sessions, null);
+  assert.equal(runtime.env.db, null);
+
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+  assert.doesNotThrow(() => runtime.close());
+});
+
+// --- module boundaries ----------------------------------------------------
+
+test("hooks.ts has no typebox or host runtime value imports and loads under plain node", () => {
+  const hooksUrl = new URL("../extensions/hooks.ts", import.meta.url);
+  const source = readFileSync(hooksUrl, "utf8");
+
+  assert.equal(/from\s+["']typebox["']/.test(source), false, "hooks.ts must not import typebox");
+  assert.equal(
+    /import\s+(?!type\b)[^;]*from\s+["']@earendil-works\/pi-coding-agent["']/.test(source),
+    false,
+    "host imports in hooks.ts must be type-only",
+  );
+  assert.match(
+    source,
+    /import\s+type\s+[^;]*from\s+["']@earendil-works\/pi-coding-agent["']/,
+    "hooks.ts should declare host types with import type",
+  );
+
+  const run = spawnSync(
+    process.execPath,
+    ["--input-type=module", "--eval", `await import(${JSON.stringify(pathToFileURL(hooksUrl.pathname).href)});`],
+    { encoding: "utf8" },
+  );
+  assert.equal(run.status, 0, run.stderr);
+});
+
+test("schemas.ts exports a schema for every pi_ctx tool and loads under the host stub", async () => {
+  const mod = await import("../extensions/schemas.ts");
+  const schemas = mod.TOOL_SCHEMAS as Record<string, unknown>;
+  assert.deepEqual(Object.keys(schemas).sort(), [...TOOL_NAMES].sort());
+  for (const name of TOOL_NAMES) {
+    assert.notEqual(schemas[name], undefined, `${name} needs a schema`);
+    assert.notEqual(schemas[name], null, `${name} needs a schema`);
+  }
+});

@@ -1,0 +1,292 @@
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { Config } from "../src/config.ts";
+import { compactToolResultContent, type ToolResultBlock } from "../src/compress.ts";
+import { openDb, type Db } from "../src/db.ts";
+import { failSafe } from "../src/failsafe.ts";
+import { routingText } from "../src/prompt.ts";
+import { evaluateToolCall } from "../src/routing.ts";
+import { SessionLog } from "../src/session.ts";
+import { ContentStore } from "../src/store.ts";
+import type { ToolEnv } from "../src/types.ts";
+
+const DEFAULT_SESSION_ID = "default";
+const MAX_EVENT_TEXT = 500;
+const COMPACTION_CUSTOM_TYPE = "pi-context-mode";
+
+interface PiRuntimeOptions {
+  projectDir: string;
+  agentDir: string;
+}
+
+interface ToolCallEventLike {
+  toolName: string;
+  toolCallId?: string;
+  input?: Record<string, unknown>;
+}
+
+interface ToolResultEventLike extends ToolCallEventLike {
+  content?: ToolResultBlock[];
+  isError?: boolean;
+}
+
+interface MessageEndEventLike {
+  message?: {
+    role?: string;
+    content?: string | Array<{ type?: string; text?: string }>;
+  };
+}
+
+interface MessageContentBlock {
+  type?: string;
+  text?: string;
+}
+
+interface BeforeAgentStartEventLike {
+  systemPromptOptions?: {
+    sections?: Record<string, string>;
+  };
+}
+
+interface SessionEventLike {
+  reason?: string;
+}
+
+/**
+ * Mutable session state for one extension instance. `env` is updated in place
+ * so tools registered before `session_start` see the lazily opened DB/store
+ * once a session begins and a closed store again after `session_shutdown`.
+ */
+export class PiRuntime {
+  readonly env: ToolEnv;
+  private db: Db | null = null;
+
+  constructor(config: Config, options: PiRuntimeOptions) {
+    this.env = {
+      config,
+      projectDir: options.projectDir,
+      sessionId: DEFAULT_SESSION_ID,
+      store: null,
+      sessions: null,
+      db: null,
+      mcpConfigPath: join(options.agentDir, "mcp.json"),
+    };
+  }
+
+  /** Set the session id (and optionally the project dir) and ensure the DB is open. */
+  async open(sessionId: string, projectDir: string = this.env.projectDir): Promise<void> {
+    this.env.sessionId = sessionId;
+    if (typeof projectDir === "string" && projectDir !== "") {
+      this.env.projectDir = projectDir;
+    }
+    if (this.db === null) {
+      const dataDir = this.env.config.dataDir;
+      try {
+        mkdirSync(dataDir, { recursive: true });
+      } catch {
+        // openDb reports the failure; doctor explains an unwritable data dir.
+      }
+      const opened = await openDb(join(dataDir, "store.db"));
+      if (opened === null) {
+        this.env.db = null;
+        this.env.store = null;
+        this.env.sessions = null;
+        return;
+      }
+      this.db = opened;
+    }
+    this.env.db = this.db;
+    this.env.store = new ContentStore(this.db, this.env.projectDir);
+    this.env.sessions = new SessionLog(this.db, this.env.projectDir);
+  }
+
+  close(): void {
+    const db = this.db;
+    this.db = null;
+    this.env.db = null;
+    this.env.store = null;
+    this.env.sessions = null;
+    if (db === null) {
+      return;
+    }
+    try {
+      db.close();
+    } catch {
+      // Closing an already-closed handle must never break shutdown.
+    }
+  }
+}
+
+export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime): void {
+  pi.on("tool_call", async (event) => {
+    return failSafe("tool_call", () => {
+      const call = event as unknown as ToolCallEventLike;
+      const decision = evaluateToolCall(
+        { toolName: call.toolName, input: call.input ?? {}, cwd: env.projectDir },
+        env.config.routing,
+      );
+      return decision.action === "deny" ? { block: true, reason: decision.reason } : undefined;
+    });
+  });
+
+  pi.on("tool_result", async (event) => {
+    return failSafe("tool_result", () => {
+      const result = event as unknown as ToolResultEventLike;
+      recordToolResultFacts(env, result);
+      if (result.toolName.startsWith("pi_ctx_")) {
+        return undefined;
+      }
+      const compacted = compactToolResultContent(result.content ?? [], {
+        thresholdBytes: env.config.compressThresholdBytes,
+        store: env.store,
+        source: sourceForTool(result.toolName),
+      });
+      return compacted.compacted ? { content: compacted.content } : undefined;
+    });
+  });
+
+  pi.on("message_end", async (event) => {
+    return failSafe("message_end", () => {
+      const message = (event as unknown as MessageEndEventLike).message;
+      const sessions = env.sessions;
+      if (!message || message.role !== "user" || !sessions) {
+        return undefined;
+      }
+      const text = textOfBlocks(message.content).trim().slice(0, MAX_EVENT_TEXT);
+      if (text !== "") {
+        sessions.record(env.sessionId, "prompt", text, { source: "user" });
+      }
+      return undefined;
+    });
+  });
+
+  pi.on("session_start", async (_event, ctx) => {
+    return failSafe("session_start", async () => {
+      const projectDir = typeof ctx?.cwd === "string" && ctx.cwd !== "" ? ctx.cwd : env.projectDir;
+      await runtime.open(resolveSessionId(ctx), projectDir);
+      return undefined;
+    });
+  });
+
+  pi.on("before_agent_start", async (event) => {
+    return failSafe("before_agent_start", () => {
+      const options = (event as unknown as BeforeAgentStartEventLike).systemPromptOptions;
+      if (!options) {
+        return undefined;
+      }
+      if (!options.sections || typeof options.sections !== "object") {
+        options.sections = {};
+      }
+      options.sections["pi-context-mode"] = routingText();
+      return undefined;
+    });
+  });
+
+  // Observe-only: never returns a `compaction` or `{ cancel: true }`.
+  pi.on("session_before_compact", async (event) => {
+    return failSafe("session_before_compact", () => {
+      recordCompaction(env, "compaction requested", event);
+      return undefined;
+    });
+  });
+
+  pi.on("session_compact", async (event) => {
+    return failSafe("session_compact", () => {
+      const sessions = env.sessions;
+      if (!sessions) {
+        return undefined;
+      }
+      const snapshot = sessions.snapshot(env.sessionId);
+      if (snapshot !== "") {
+        pi.sendMessage(
+          {
+            customType: COMPACTION_CUSTOM_TYPE,
+            content: snapshot,
+            display: false,
+            details: { source: "compaction-snapshot" },
+          },
+          { deliverAs: "nextTurn" },
+        );
+      }
+      sessions.record(env.sessionId, "compaction", compactionMarker("compacted", event), { source: "compaction" });
+      return undefined;
+    });
+  });
+
+  pi.on("session_shutdown", async () => {
+    return failSafe("session_shutdown", () => {
+      runtime.close();
+      return undefined;
+    });
+  });
+}
+
+function recordCompaction(env: ToolEnv, prefix: string, event: unknown): void {
+  const sessions = env.sessions;
+  if (sessions) {
+    sessions.record(env.sessionId, "compaction", compactionMarker(prefix, event), { source: "compaction" });
+  }
+}
+
+function compactionMarker(prefix: string, event: unknown): string {
+  const reason = (event as SessionEventLike | undefined)?.reason;
+  return typeof reason === "string" && reason !== "" ? `${prefix} (${reason})` : prefix;
+}
+
+function resolveSessionId(ctx: ExtensionContext | undefined): string {
+  try {
+    const id = ctx?.sessionManager?.getSessionId?.();
+    return typeof id === "string" && id !== "" ? id : DEFAULT_SESSION_ID;
+  } catch {
+    return DEFAULT_SESSION_ID;
+  }
+}
+
+function recordToolResultFacts(env: ToolEnv, event: ToolResultEventLike): void {
+  const sessions = env.sessions;
+  if (!sessions) {
+    return;
+  }
+  const tool = event.toolName;
+  const isError = event.isError === true;
+  const meta = { source: tool, tool, ok: !isError };
+  const input = event.input ?? {};
+
+  if (tool === "bash") {
+    const command = typeof input.command === "string" ? input.command.trim().slice(0, MAX_EVENT_TEXT) : "";
+    if (command !== "") {
+      sessions.record(env.sessionId, "command", command, meta);
+    }
+  }
+  if (tool === "write" || tool === "edit") {
+    const path = typeof input.path === "string" ? input.path.trim() : "";
+    if (path !== "") {
+      sessions.record(env.sessionId, "file_edit", path, meta);
+    }
+  }
+  if (isError) {
+    const text = textOfBlocks(event.content).trim().slice(0, MAX_EVENT_TEXT);
+    if (text !== "") {
+      sessions.record(env.sessionId, "error", text, { source: tool, tool, ok: false });
+    }
+  }
+}
+
+function textOfBlocks(content: string | MessageContentBlock[] | ToolResultBlock[] | undefined): string {
+  if (typeof content === "string") {
+    return content;
+  }
+  if (!Array.isArray(content)) {
+    return "";
+  }
+  return content
+    .filter((block): block is MessageContentBlock => !!block && block.type === "text" && typeof block.text === "string")
+    .map((block) => block.text ?? "")
+    .join("\n");
+}
+
+function sourceForTool(toolName: string): string {
+  const safe = toolName.replace(/[^A-Za-z0-9_-]/g, "_");
+  return `res:${safe}:${Date.now()}`;
+}
