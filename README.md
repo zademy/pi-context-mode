@@ -6,8 +6,8 @@
 
 [![Pi](https://img.shields.io/badge/Pi-1.10%2B-6B46C1?style=flat-square)](https://github.com/earendil-works/pi)
 [![Node.js](https://img.shields.io/badge/Node.js-26%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
-[![Dependencias](https://img.shields.io/badge/dependencias%20de%20runtime-0-success?style=flat-square)](package.json)
-[![Licencia](https://img.shields.io/badge/licencia-MIT-f4c430?style=flat-square)](LICENSE)
+[![Dependencias](https://img.shields.io/badge/dependencias%20de%20runtime-0-success?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/package.json)
+[![Licencia](https://img.shields.io/badge/licencia-MIT-f4c430?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)
 
 [Qué hace](#qué-hace) · [Instalación](#instalación) · [Herramientas](#herramientas) · [Configuración](#configuración) · [Compatibilidad](#compatibilidad-y-no-interferencia) · [Desarrollo](#desarrollo)
 
@@ -36,7 +36,15 @@ Está escrito desde cero para Pi: **no usa MCP**, **no tiene dependencias npm de
 
 ## Instalación
 
-### Como paquete de Pi (recomendado)
+### Desde npm (recomendado)
+
+```bash
+pi install npm:@zademy/pi-context-mode
+```
+
+El paquete se publica con scope `@zademy` porque el nombre sin scope `pi-context-mode` ya existe en npm (otro proyecto).
+
+### Desde GitHub
 
 ```bash
 pi install git:github.com/zademy/pi-context-mode
@@ -58,7 +66,7 @@ Agrega la ruta absoluta del entry a `extensions` en `~/.pi/agent/settings.json` 
 }
 ```
 
-Después de cambiar la configuración, reinicia Pi o ejecuta `/reload`. Esta extensión nunca escribe en `settings.json` ni en `mcp.json`; instalar y desinstalar son siempre acciones explícitas tuyas. La guía paso a paso (verificación, desinstalación y limpieza de una entrada MCP vieja) está en [docs/install.md](docs/install.md).
+Después de cambiar la configuración, reinicia Pi o ejecuta `/reload`. Esta extensión nunca escribe en `settings.json` ni en `mcp.json`; instalar y desinstalar son siempre acciones explícitas tuyas. La guía paso a paso (verificación, desinstalación y limpieza de una entrada MCP vieja) está en [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md).
 
 ## Herramientas
 
@@ -91,7 +99,7 @@ No hay comando slash para purgar; `pi_ctx_purge` sigue siendo solo para el model
 
 ## Configuración
 
-Los datos viven bajo `<agent dir>/context-mode/`, por defecto `~/.pi/agent/context-mode/` (Pi define `PI_CODING_AGENT_DIR` cuando usas `--agent-dir`). Puedes cambiar la ubicación con `PI_CONTEXT_MODE_DIR`. El directorio contiene `store.db` (SQLite con WAL y FTS5), `cache/` para páginas descargadas y un `config.json` opcional. `config.json` **nunca se crea automáticamente**; si no existe o está mal formado se usan los valores por defecto.
+Los datos viven bajo `<agent dir>/pi-context-mode/`, por defecto `~/.pi/agent/pi-context-mode/` (Pi define `PI_CODING_AGENT_DIR` cuando usas `--agent-dir`). Puedes cambiar la ubicación con `PI_CONTEXT_MODE_DIR`. El directorio contiene `store.db` (SQLite con WAL y FTS5), `cache/` para páginas descargadas y un `config.json` opcional. `config.json` **nunca se crea automáticamente**; si no existe o está mal formado se usan los valores por defecto.
 
 ```json
 {
@@ -109,7 +117,7 @@ Los datos viven bajo `<agent dir>/context-mode/`, por defecto `~/.pi/agent/conte
 | Clave | Default | Significado |
 |---|---|---|
 | `enabled` | `true` | `false` no registra herramientas, comandos ni hooks (igual que `PI_CONTEXT_MODE_DISABLED=1`) |
-| `dataDir` | `<agent dir>/context-mode` | Directorio de datos absoluto; `PI_CONTEXT_MODE_DIR` tiene prioridad |
+| `dataDir` | `<agent dir>/pi-context-mode` | Directorio de datos absoluto; `PI_CONTEXT_MODE_DIR` tiene prioridad |
 | `routing.curl`, `routing.wget` | `true` | Bloquea `bash curl`/`wget` sin `-o`/`-O` |
 | `routing.largeRead` | `true` | Bloquea `read` sin límite de archivos de más de 1 MB |
 | `routing.shellFetch` | `true` | Bloquea `fetch(`/`requests.` inline en one-liners de `bash` con node/python |
@@ -129,7 +137,7 @@ Los datos viven bajo `<agent dir>/context-mode/`, por defecto `~/.pi/agent/conte
 ## Compatibilidad y no interferencia
 
 - **Sin MCP.** Todas las herramientas son nativas de Pi; no hay servidor MCP, ni entrada en `mcp.json`, ni salto de protocolo extra.
-- **Una entrada MCP vieja nunca se borra sola.** Si `~/.pi/agent/mcp.json` todavía tiene `mcpServers["open-context-mode"]` de una configuración anterior, `pi_ctx_doctor` y `/pi-ctx-doctor` lo reportan como aviso; la extensión solo lee `mcp.json` y nunca lo escribe. Borra la entrada a mano (ver [docs/install.md](docs/install.md)).
+- **Una entrada MCP vieja nunca se borra sola.** Si `~/.pi/agent/mcp.json` todavía tiene `mcpServers["open-context-mode"]` de una configuración anterior, `pi_ctx_doctor` y `/pi-ctx-doctor` lo reportan como aviso; la extensión solo lee `mcp.json` y nunca lo escribe. Borra la entrada a mano (ver [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md)).
 - **Convive con otras extensiones.** Los handlers de `tool_result` encadenan como middleware en orden de carga; esta extensión devuelve un patch parcial `{ content }` solo cuando compactó algo y `undefined` en caso contrario, así sobreviven los cambios de otras extensiones. Si el patch de otra extensión ya convirtió un JSON gigante en texto no JSON, no se vuelve a parsear. `before_agent_start` solo define su propia clave `sections["pi-context-mode"]`, preservando las demás secciones.
 - **Nunca reemplaza la compactación de Pi.** `session_before_compact` es solo observación; la extensión nunca devuelve `compaction` ni `{ cancel: true }`. El resumen de continuidad es un mensaje custom adicional no visible, entregado en el siguiente turno.
 - **Diagnósticos acotados y de solo lectura.** `pi_ctx_doctor` y `/pi-ctx-doctor` nunca crean ni modifican archivos. Los datos quedan en el directorio configurado; las filas por proyecto se identifican por el directorio del proyecto en SQLite.
@@ -156,17 +164,18 @@ Comprueba (a) el redirect bloqueado de `bash curl`, (b) `pi_ctx_execute` devolvi
 ## Desinstalación
 
 ```bash
-pi remove git:github.com/zademy/pi-context-mode
+pi remove npm:@zademy/pi-context-mode   # si lo instalaste desde npm
+pi remove git:github.com/zademy/pi-context-mode  # si lo instalaste desde GitHub
 ```
 
 Si instalaste manualmente, quita la ruta de `extensions/index.ts` del arreglo `extensions` de tu `settings.json`. Opcionalmente elimina los datos con:
 
 ```bash
-rm -rf "$HOME/.pi/agent/context-mode"
+rm -rf "$HOME/.pi/agent/pi-context-mode"
 ```
 
-No hace falta limpiar `mcp.json`: esta extensión nunca agregó una entrada. Para deshabilitarla temporalmente sin desinstalar, exporta `PI_CONTEXT_MODE_DISABLED=1` antes de iniciar Pi o pon `"enabled": false` en `~/.pi/agent/context-mode/config.json`. Más pasos en [docs/install.md](docs/install.md).
+No hace falta limpiar `mcp.json`: esta extensión nunca agregó una entrada. Para deshabilitarla temporalmente sin desinstalar, exporta `PI_CONTEXT_MODE_DISABLED=1` antes de iniciar Pi o pon `"enabled": false` en `~/.pi/agent/pi-context-mode/config.json`. Más pasos en [docs/install.md](https://github.com/zademy/pi-context-mode/blob/main/docs/install.md).
 
 ## Licencia
 
-[MIT](LICENSE)
+[MIT](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)

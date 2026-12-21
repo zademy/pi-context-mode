@@ -45,14 +45,24 @@ and does not register an MCP server.
 
 ### Option A: install as a Pi package
 
+From npm (scoped package, recommended):
+
+```sh
+pi install npm:@zademy/pi-context-mode
+```
+
+The unscoped name `pi-context-mode` already exists on npm (another project),
+so the package is published as `@zademy/pi-context-mode`.
+
+From GitHub:
+
 ```sh
 pi install git:github.com/zademy/pi-context-mode
 ```
 
-This installs from the `zademy/pi-context-mode` repository; replace `zademy`
-with the owner if you use a fork. Pi reads the `pi.extensions` manifest in `package.json`
-(`./extensions/index.ts`) and records the package in
-`~/.pi/agent/settings.json`. Verify it is listed with `pi list`.
+For a fork, replace `zademy` with its owner. Pi reads the `pi.extensions`
+manifest in `package.json` (`./extensions/index.ts`) and records the package
+in `~/.pi/agent/settings.json`. Verify it is listed with `pi list`.
 
 ### Option B: add the entry file to settings manually
 
@@ -81,7 +91,7 @@ installation looks like:
 
 ```
 [pass] node:sqlite: node:sqlite store opens and answers a query
-[pass] dataDir: /Users/<you>/.pi/agent/context-mode is writable
+[pass] dataDir: /Users/<you>/.pi/agent/pi-context-mode is writable
 [pass] runtimes: found: javascript=node, shell=bash, ...
 [pass] mcp.json: no open-context-mode entry in /Users/<you>/.pi/agent/mcp.json
 ```
@@ -115,6 +125,7 @@ bash scripts/live-check.sh
 1. Remove the package or the manual settings entry:
 
    ```sh
+   pi remove npm:@zademy/pi-context-mode
    pi remove git:github.com/zademy/pi-context-mode
    ```
 
@@ -125,7 +136,7 @@ bash scripts/live-check.sh
    store, fetched-page cache and any `config.json` you created under it:
 
    ```sh
-   rm -rf "$HOME/.pi/agent/context-mode"
+   rm -rf "$HOME/.pi/agent/pi-context-mode"
    ```
 
    Make sure no Pi session is running first, and note this deletes all indexed
@@ -139,4 +150,4 @@ bash scripts/live-check.sh
 
 To disable the extension temporarily without uninstalling, set
 `PI_CONTEXT_MODE_DISABLED=1` in the environment that starts Pi, or set
-`"enabled": false` in `<data dir>/config.json` (`~/.pi/agent/context-mode/config.json`).
+`"enabled": false` in `<data dir>/config.json` (`~/.pi/agent/pi-context-mode/config.json`).

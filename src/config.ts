@@ -57,7 +57,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
 function defaultDataDir(env: NodeJS.ProcessEnv): string {
   const agentDir = env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-  return join(agentDir, "context-mode");
+  return join(agentDir, "pi-context-mode");
 }
 
 function readConfigFile(path: string): Record<string, unknown> | undefined {
