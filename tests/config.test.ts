@@ -1,0 +1,101 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadConfig } from "../src/config.ts";
+
+function makeTempDir(t: { after: (fn: () => void) => void }): string {
+  const dir = mkdtempSync(join(tmpdir(), "pi-ctx-config-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function writeConfigFile(dataDir: string, content: string): void {
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, "config.json"), content, "utf8");
+}
+
+test("default dataDir is join(agentDir, 'context-mode') using PI_CODING_AGENT_DIR", (t) => {
+  const agentDir = makeTempDir(t);
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.dataDir, join(agentDir, "context-mode"));
+});
+
+test("default dataDir falls back to ~/.pi/agent when PI_CODING_AGENT_DIR is unset", () => {
+  const config = loadConfig({});
+  assert.equal(config.dataDir, join(homedir(), ".pi", "agent", "context-mode"));
+});
+
+test("PI_CONTEXT_MODE_DIR overrides dataDir", (t) => {
+  const agentDir = makeTempDir(t);
+  const customDir = join(agentDir, "custom-store");
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir, PI_CONTEXT_MODE_DIR: customDir });
+  assert.equal(config.dataDir, customDir);
+});
+
+test("PI_CONTEXT_MODE_DISABLED=1 sets enabled: false", (t) => {
+  const agentDir = makeTempDir(t);
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir, PI_CONTEXT_MODE_DISABLED: "1" });
+  assert.equal(config.enabled, false);
+});
+
+test("defaults match the plan", (t) => {
+  const agentDir = makeTempDir(t);
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.enabled, true);
+  assert.equal(config.compressThresholdBytes, 8192);
+  assert.equal(config.indexThresholdBytes, 5120);
+  assert.equal(config.maxOutputBytes, 30000);
+  assert.equal(config.fetchTtlHours, 24);
+  assert.equal(config.sandboxTimeoutMs, 30000);
+  assert.deepEqual(config.routing, { curl: true, wget: true, largeRead: true, shellFetch: true });
+});
+
+test("missing config file returns defaults without creating anything", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "context-mode");
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.compressThresholdBytes, 8192);
+  assert.equal(existsSync(dataDir), false);
+  assert.equal(existsSync(join(dataDir, "config.json")), false);
+});
+
+test("malformed JSON config file returns defaults", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "context-mode");
+  writeConfigFile(dataDir, "{ not valid json");
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.compressThresholdBytes, 8192);
+  assert.deepEqual(config.routing, { curl: true, wget: true, largeRead: true, shellFetch: true });
+});
+
+test("config file overrides top-level keys and merges routing key-by-key", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "context-mode");
+  writeConfigFile(
+    dataDir,
+    JSON.stringify({ compressThresholdBytes: 1024, fetchTtlHours: 6, routing: { curl: false, shellFetch: false } }),
+  );
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.compressThresholdBytes, 1024);
+  assert.equal(config.fetchTtlHours, 6);
+  assert.equal(config.indexThresholdBytes, 5120);
+  assert.deepEqual(config.routing, { curl: false, wget: true, largeRead: true, shellFetch: false });
+});
+
+test("config file enabled: false disables the extension", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "context-mode");
+  writeConfigFile(dataDir, JSON.stringify({ enabled: false }));
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.enabled, false);
+});
+
+test("PI_CONTEXT_MODE_DISABLED=1 wins over enabled: true in config file", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "context-mode");
+  writeConfigFile(dataDir, JSON.stringify({ enabled: true }));
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir, PI_CONTEXT_MODE_DISABLED: "1" });
+  assert.equal(config.enabled, false);
+});

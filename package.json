@@ -1,0 +1,13 @@
+{
+  "name": "pi-context-mode",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "keywords": ["pi-package"],
+  "pi": {
+    "extensions": ["./extensions/index.ts"]
+  },
+  "scripts": {
+    "test": "node --test tests/"
+  }
+}
