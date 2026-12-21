@@ -89,11 +89,10 @@ export class ContentStore {
     const limit = normalizeLimit(opts.limit);
     const source = opts.source;
 
-    const ftsQueries = cleanQueries.every(hasAlphanumericToken) ? cleanQueries : [];
-    if (ftsQueries.length === 0) {
+    const groups = cleanQueries.map(tokenizeQuery);
+    if (groups.some((tokens) => tokens.length === 0)) {
       return this.searchLike(projectId, cleanQueries, { mode, limit, source });
     }
-    const groups = ftsQueries.map(tokenizeQuery).filter((tokens) => tokens.length > 0);
     const needles = groups.flat();
     const matcher = buildMatcher(groups, mode);
     try {
@@ -175,6 +174,8 @@ export class ContentStore {
     sql += " ORDER BY rank ASC LIMIT ?";
     params.push(opts.limit);
     const rows = this.db.prepare(sql).all(...params) as ContentRow[];
+    // Snippets are built after the statement returns so no cursor or pager
+    // lock is held while text is scanned.
     return rows.map((row) => ({
       kind: "content",
       source: String(row.source),
@@ -265,10 +266,6 @@ function normalizeLimit(limit: number | undefined): number {
     return DEFAULT_LIMIT;
   }
   return Math.floor(limit);
-}
-
-function hasAlphanumericToken(query: string): boolean {
-  return /[A-Za-z0-9]/.test(query);
 }
 
 function tokenizeQuery(query: string): string[] {

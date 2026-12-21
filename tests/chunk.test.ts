@@ -59,6 +59,25 @@ test("a 5000-character paragraph without blank lines stays one chunk", () => {
   assert.equal(chunks[0].text, paragraph);
 });
 
+test("an unterminated fence does not swallow later markdown sections", () => {
+  const md = ["## First", "body", "```", "## Second", "second body", "## Third", "third body"].join("\n");
+  const chunks = chunkText(md);
+  assert.equal(chunks.length, 3);
+  assert.ok(chunks[0].text.includes("First"));
+  assert.ok(!chunks[0].text.includes("second body"));
+  assert.equal(chunks[1].text, "## Second\nsecond body");
+  assert.equal(chunks[2].text, "## Third\nthird body");
+});
+
+test("a closing fence must be only marker characters, not any marker-prefixed line", () => {
+  const md = ["```", "# comment", "```", "## Next", "body"].join("\n");
+  const chunks = chunkText(md);
+  assert.equal(chunks.length, 2);
+  assert.ok(chunks[0].text.includes("# comment"));
+  assert.ok(!chunks[0].text.includes("## Next"));
+  assert.equal(chunks[1].text, "## Next\nbody");
+});
+
 test("empty and whitespace-only input yields no chunks", () => {
   assert.deepEqual(chunkText(""), []);
   assert.deepEqual(chunkText("   \n\t\n "), []);

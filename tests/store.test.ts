@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -110,6 +111,20 @@ test("searchContent mode and/or combines queries", async (t) => {
   const orHits = store.searchContent(["alpha", "beta"], { mode: "or", limit: 10 });
   assert.equal(orHits.length, 3);
   assert.deepEqual(orHits.map((hit) => hit.source).sort(), ["alpha", "beta", "both"]);
+});
+
+test("searchContent does not drop CJK terms from mixed queries", async (t) => {
+  const db = await openTestDb(t);
+  const store = new ContentStore(db, "/tmp/pi-ctx-project-mixed");
+  store.index("notes", "## 标题\n数据库 connection 说明");
+  store.index("other", "## Other\nconnection only here");
+
+  const hits = store.searchContent(["数据库 connection"]);
+  assert.equal(hits.length, 1);
+  assert.equal(hits[0].source, "notes");
+
+  const mixedAscii = store.searchContent(["数据库alpha"]);
+  assert.deepEqual(mixedAscii, []);
 });
 
 test("searchContent falls back to LIKE for tokenless queries", async (t) => {
@@ -309,6 +324,75 @@ test("two connections writing the same database lose zero chunks", async (t) => 
   assert.equal(storeA.searchContent(["filetoken"], { limit: 50 }).length, 20);
   assert.equal(storeB.searchContent(["filetoken"], { limit: 50 }).length, 20);
 });
+
+test("index waits on a busy-timeout lock held by another connection and completes", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pi-ctx-store-busy-"));
+  const path = join(dir, "store.db");
+  const dbA = await openDb(path);
+  assert.ok(dbA);
+  t.after(() => {
+    dbA.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const storeA = new ContentStore(dbA, "/tmp/pi-ctx-project-busy");
+
+  const holder = holdWriteLockInChild(path, 300);
+  await holder.ready;
+  const startedAt = Date.now();
+  const result = storeA.index("notes", "## Notes\nbusywaitword lives here");
+  const elapsedMs = Date.now() - startedAt;
+  await holder.done;
+
+  assert.equal(result.chunks, 1);
+  assert.ok(elapsedMs >= 200, `index did not wait on the lock (elapsed ${elapsedMs}ms)`);
+  assert.ok(elapsedMs < 2500, `index waited far past the lock release (elapsed ${elapsedMs}ms)`);
+  assert.equal(storeA.stats().chunks, 1);
+  assert.equal(storeA.searchContent(["busywaitword"]).length, 1);
+});
+
+function holdWriteLockInChild(path: string, holdMs: number): { ready: Promise<void>; done: Promise<void> } {
+  const script = `
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(process.argv[1]);
+    db.exec("PRAGMA busy_timeout=3000");
+    db.exec("BEGIN IMMEDIATE");
+    process.stdout.write("locked\\n");
+    setTimeout(() => {
+      db.exec("COMMIT");
+      db.close();
+      process.exit(0);
+    }, Number(process.argv[2]));
+  `;
+  const child = spawn(process.execPath, ["-e", script, path, String(holdMs)], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const ready = new Promise<void>((resolve, reject) => {
+    let buffered = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      buffered += chunk.toString();
+      if (buffered.includes("locked")) {
+        resolve();
+      }
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (!buffered.includes("locked")) {
+        reject(new Error(`lock holder exited with code ${code} before locking`));
+      }
+    });
+  });
+  const done = new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`lock holder exited with code ${code}`));
+      }
+    });
+  });
+  return { ready, done };
+}
 
 test("stats reports chunks, bytes, sources and event counts for this project", async (t) => {
   const db = await openTestDb(t);

@@ -6,7 +6,7 @@ export interface TextChunk {
 }
 
 const HEADING_PATTERN = /^#{1,6} /;
-const FENCE_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE_OPEN_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 
 export function chunkText(text: string, maxChars: number = DEFAULT_CHUNK_CHARS): TextChunk[] {
   if (typeof text !== "string" || text.trim() === "") {
@@ -24,38 +24,70 @@ interface FenceState {
   marker: string;
 }
 
-function openOrCloseFence(fence: FenceState | null, line: string): FenceState | null {
-  const match = FENCE_PATTERN.exec(line);
-  if (!match) {
-    return fence;
+interface Line {
+  text: string;
+  fenced: boolean;
+}
+
+function isCloser(fence: FenceState, line: string): boolean {
+  const trimmed = line.trim();
+  if (trimmed.length < fence.marker.length) {
+    return false;
   }
-  const marker = match[1];
-  if (fence === null) {
-    return { marker };
+  for (const char of trimmed) {
+    if (char !== fence.marker[0]) {
+      return false;
+    }
   }
-  if (marker[0] === fence.marker[0] && marker.length >= fence.marker.length) {
-    return null;
+  return true;
+}
+
+// Pair fences first so an unterminated opener stays plain text and cannot
+// swallow every later heading, and a heading-looking line inside an open fence
+// is never mistaken for a closer.
+function markFencedLines(rawLines: string[]): Line[] {
+  const lines: Line[] = rawLines.map((text) => ({ text, fenced: false }));
+  let i = 0;
+  while (i < lines.length) {
+    const match = FENCE_OPEN_PATTERN.exec(lines[i].text);
+    if (!match) {
+      i += 1;
+      continue;
+    }
+    const fence: FenceState = { marker: match[1] };
+    let closer = -1;
+    for (let j = i + 1; j < lines.length; j += 1) {
+      if (isCloser(fence, lines[j].text)) {
+        closer = j;
+        break;
+      }
+    }
+    if (closer === -1) {
+      i += 1;
+      continue;
+    }
+    for (let k = i; k <= closer; k += 1) {
+      lines[k].fenced = true;
+    }
+    i = closer + 1;
   }
-  return fence;
+  return lines;
 }
 
 function splitSections(text: string): string[] {
   const sections: string[] = [];
-  let current: string[] = [];
-  let fence: FenceState | null = null;
+  let current: Line[] = [];
 
-  for (const line of text.split(/\r?\n/)) {
-    const nextFence = openOrCloseFence(fence, line);
-    if (fence === null && nextFence === null && HEADING_PATTERN.test(line) && hasContent(current)) {
-      sections.push(joinBlock(current));
+  for (const line of markFencedLines(text.split(/\r?\n/))) {
+    if (!line.fenced && HEADING_PATTERN.test(line.text) && hasContent(current)) {
+      sections.push(joinBlock(current.map((entry) => entry.text)));
       current = [line];
       continue;
     }
     current.push(line);
-    fence = nextFence;
   }
   if (hasContent(current)) {
-    sections.push(joinBlock(current));
+    sections.push(joinBlock(current.map((entry) => entry.text)));
   }
   return sections.filter((section) => section.trim() !== "");
 }
@@ -91,30 +123,27 @@ function splitOversized(section: string, maxChars: number): string[] {
 function splitBlocks(section: string): string[] {
   const blocks: string[] = [];
   let current: string[] = [];
-  let fence: FenceState | null = null;
 
   const flush = (): void => {
-    if (hasContent(current)) {
+    if (current.some((text) => text.trim() !== "")) {
       blocks.push(joinBlock(current));
     }
     current = [];
   };
 
-  for (const line of section.split(/\r?\n/)) {
-    const nextFence = openOrCloseFence(fence, line);
-    if (fence === null && line.trim() === "") {
+  for (const line of markFencedLines(section.split(/\r?\n/))) {
+    if (!line.fenced && line.text.trim() === "") {
       flush();
       continue;
     }
-    current.push(line);
-    fence = nextFence;
+    current.push(line.text);
   }
   flush();
   return blocks;
 }
 
-function hasContent(lines: string[]): boolean {
-  return lines.some((line) => line.trim() !== "");
+function hasContent(lines: Line[]): boolean {
+  return lines.some((line) => line.text.trim() !== "");
 }
 
 function joinBlock(lines: string[]): string {
