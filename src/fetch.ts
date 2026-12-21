@@ -57,7 +57,6 @@ const SKIP_TAGS = new Set([
   "header",
   "footer",
   "aside",
-  "head",
   "title",
 ]);
 const BLOCK_TAGS = new Set([

@@ -257,6 +257,22 @@ test("htmlToMarkdown collapses runs of blank lines", () => {
   assert.ok(!md.includes("\n\n\n"));
 });
 
+test("htmlToMarkdown keeps body content when <head> is not closed", async (t) => {
+  const html = "<html><head><title>Doc</title><body><p>Hi</p></body></html>";
+  const md = htmlToMarkdown(html);
+  assert.ok(md.includes("Hi"), md);
+  assert.ok(!md.includes("Doc"), md);
+
+  const cacheDir = await tempDir(t);
+  const result = await fetchAndExtract("https://example.com/unclosed-head", {
+    cacheDir,
+    ttlHours: 24,
+    fetchImpl: stubFetch(() => htmlResponse(html)),
+  });
+  assert.equal(result.title, "Doc");
+  assert.ok(result.markdown.includes("Hi"), result.markdown);
+});
+
 test("htmlToMarkdown tolerates malformed tags and literal angle brackets", () => {
   const md = htmlToMarkdown('<p>a < b and 3 > 2</p><img src="/i.png" alt="pic" / >');
   assert.ok(md.includes("a < b and 3 > 2"), md);
