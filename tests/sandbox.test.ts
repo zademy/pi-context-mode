@@ -9,7 +9,7 @@ import { detectRuntimes, runCode, SUPPORTED_LANGUAGES, type Language } from "../
 
 async function tempDir(t: TestContext, prefix = "pi-ctx-test-"): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), prefix));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return dir;
 }
 
@@ -105,7 +105,7 @@ test(
       cwd,
       timeoutMs: 5000,
     });
-    assert.equal(result.stdout, "hola\n");
+    assert.equal(result.stdout.replace(/\r\n/g, "\n"), "hola\n");
     assert.equal(result.exitCode, 0);
     assert.equal(result.timedOut, false);
   },

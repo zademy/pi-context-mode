@@ -58,7 +58,7 @@ function makeEntryDirs(t: TestContext, prefix = "pi-ctx-entry-"): EntryDirs {
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(projectDir, { recursive: true });
   mkdirSync(agentDir, { recursive: true });
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   return { root, dataDir, projectDir, agentDir };
 }
 
@@ -79,7 +79,7 @@ async function makeRuntime(t: TestContext, overrides: Partial<Config> = {}): Pro
   const runtime = new PiRuntime(config, { projectDir, agentDir });
   t.after(() => {
     runtime.close();
-    rmSync(root, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
   return runtime;
 }
@@ -194,6 +194,7 @@ test("entry pi_ctx_execute forwards the host abort signal to the sandbox", async
   );
   assert.equal(result.isError, true);
   assert.ok(Date.now() - started < 4000, "pre-aborted signal must stop pi_ctx_execute promptly");
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
 });
 
 test("entry tools and commands use the session env with the store opened lazily on session_start", async (t) => {
@@ -238,6 +239,7 @@ test("entry tools and commands use the session env with the store opened lazily 
   const stats = pi.notifications.at(-1);
   assert.equal(stats?.type, "info");
   assert.match(stats?.message ?? "", /chunks: 1/);
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
 });
 
 // --- hooks ----------------------------------------------------------------

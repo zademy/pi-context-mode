@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Sandbox timeouts and aborts now terminate the entire process tree on Windows with `taskkill /PID <pid> /T /F`, matching POSIX process-group cleanup.
-- Windows test compatibility: file-URL module loading, realpath-based temp-directory checks, and skipping the POSIX-only process-group shell test on Windows.
+- Windows test compatibility: file-URL module loading, realpath-based temp-directory checks, SQLite shutdown and retry-safe temp cleanup, CRLF-tolerant Python output assertions, and skipping the POSIX-only process-group shell test on Windows.
 
 ## [0.1.1] - 2026-12-21
 

@@ -190,6 +190,9 @@ function runProcess(
   args: string[],
   options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal },
 ): Promise<ProcessResult> {
+  if (options.signal?.aborted) {
+    return Promise.resolve({ stdout: "", stderr: "", exitCode: -1, timedOut: false, aborted: true });
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     let timedOut = false;
