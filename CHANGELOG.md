@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- When Pi truncates a `bash` output to its last 50 KB (or 2000 lines) and saves the complete output to a file, the `tool_result` hook now stores that complete file under `res:bash:<epoch>` and replaces the tail with a summary of about 2.5 KB: what happened, the start and the end of the output, and the `pi_ctx_get` retrieval line. The complete output can then be paged with `pi_ctx_get`. It is logged at `INFO` as normal operation; only a full-output file that cannot be read is a `WARN`. Files larger than `maxCaptureBytes` are stored as a prefix.
+
+### Changed
+
+- An oversized multi-line block is now split at line ends, so pages read with `pi_ctx_get` end at a line boundary; a one-line JSON is still cut between elements.
+
 ## [0.5.0] - 2026-12-22
 
 *0.4.0 was prepared but never released: its CI run on `main` stalled on a macOS runner. Everything below ships in 0.5.0.*
