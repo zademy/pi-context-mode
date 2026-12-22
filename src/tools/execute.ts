@@ -49,6 +49,7 @@ export async function runExecute(args: ExecuteArgs, env: ToolEnv, signal?: Abort
       cwd: env.projectDir,
       timeoutMs,
       signal,
+      maxCaptureBytes: env.config.maxCaptureBytes,
     });
     return formatRunResult("pi_ctx_execute", env, language.value, result, timeoutMs);
   } catch (err) {
@@ -85,6 +86,7 @@ export async function runExecuteFile(
       cwd: env.projectDir,
       timeoutMs: env.config.sandboxTimeoutMs,
       signal,
+      maxCaptureBytes: env.config.maxCaptureBytes,
     });
     return formatRunResult("pi_ctx_execute_file", env, language.value, result, env.config.sandboxTimeoutMs);
   } catch (err) {
@@ -128,6 +130,14 @@ export function indexOutput(env: ToolEnv, label: string, output: string, minByte
   return source;
 }
 
+/** Note appended to a result when the sandbox dropped output past the capture cap. */
+export function captureNote(capture: RunCodeResult["capture"]): string {
+  const dropped = capture.stdoutDroppedBytes + capture.stderrDroppedBytes;
+  return dropped > 0
+    ? `\n…[output exceeded the capture limit of ${capture.limitBytes} bytes: ${dropped} bytes not captured]`
+    : "";
+}
+
 function formatRunResult(
   toolName: string,
   env: ToolEnv,
@@ -135,19 +145,20 @@ function formatRunResult(
   result: RunCodeResult,
   timeoutMs: number,
 ): ToolResult {
+  const note = captureNote(result.capture);
   if (result.timedOut) {
-    return toolError(toolName, `timed out after ${timeoutMs}ms${outputTail(result, env.config.maxOutputBytes)}`);
+    return toolError(toolName, `timed out after ${timeoutMs}ms${outputTail(result, env.config.maxOutputBytes)}${note}`);
   }
   if (result.exitCode !== 0) {
-    return toolError(toolName, `exit code ${result.exitCode}${outputTail(result, env.config.maxOutputBytes)}`);
+    return toolError(toolName, `exit code ${result.exitCode}${outputTail(result, env.config.maxOutputBytes)}${note}`);
   }
   const stdout = result.stdout.trimEnd();
   if (stdout === "") {
-    return { text: "(no output)" };
+    return { text: `(no output)${note}` };
   }
   const source = indexOutput(env, language, stdout, env.config.indexThresholdBytes);
   const visible = truncateOutput(stdout, env.config.maxOutputBytes);
-  return { text: source === null ? visible : `${visible}\nFull output indexed as source "${source}"` };
+  return { text: `${source === null ? visible : `${visible}\nFull output indexed as source "${source}"`}${note}` };
 }
 
 function outputTail(result: RunCodeResult, maxBytes: number): string {

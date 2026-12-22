@@ -491,6 +491,27 @@ test("pi_ctx_get pages a one-line JSON result chunk by chunk", async (t) => {
   assert.match(page.text, /^source "res:bash:1" — chunk 3 of \d+/);
 });
 
+test("runExecute notes when the output exceeded the capture limit", async (t) => {
+  const env = await makeEnv(t, { maxCaptureBytes: 65536, indexThresholdBytes: 5_000_000 });
+  const result = await runExecute(
+    { language: "javascript", code: 'process.stdout.write("c".repeat(300000))' },
+    env,
+  );
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /…\[truncated \d+ bytes\]/);
+  assert.match(
+    result.text,
+    /\n…\[output exceeded the capture limit of 65536 bytes: 234464 bytes not captured\]$/,
+  );
+});
+
+test("runBatch notes when a command's output exceeded the capture limit", async (t) => {
+  const env = await makeEnv(t, { maxCaptureBytes: 65536 });
+  const result = await runBatch({ commands: [`node -e 'process.stdout.write("b".repeat(300000))'`] }, env);
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /…\[output exceeded the capture limit of 65536 bytes: 234464 bytes not captured\]/);
+});
+
 test("runFetch previews and indexes fetched markdown under a URL source", async (t) => {
   const env = await makeEnv(t);
   const originalFetch = globalThis.fetch;

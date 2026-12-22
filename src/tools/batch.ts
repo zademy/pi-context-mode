@@ -2,6 +2,7 @@ import { evaluateToolCall } from "../routing.ts";
 import { runCode } from "../sandbox.ts";
 import type { ToolEnv, ToolResult } from "../types.ts";
 import {
+  captureNote,
   clampConcurrency,
   errorMessage,
   indexOutput,
@@ -93,6 +94,7 @@ async function runCommand(cmd: NormalizedCommand, env: ToolEnv, signal?: AbortSi
       cwd: env.projectDir,
       timeoutMs: env.config.sandboxTimeoutMs,
       signal,
+      maxCaptureBytes: env.config.maxCaptureBytes,
     });
     const stdout = result.stdout.trimEnd();
     const lines = [stdout === "" ? "(no output)" : stdout];
@@ -104,11 +106,14 @@ async function runCommand(cmd: NormalizedCommand, env: ToolEnv, signal?: AbortSi
     } else if (result.exitCode !== 0) {
       lines.push(`exit code ${result.exitCode}`);
     }
+    const note = captureNote(result.capture);
+    // The note goes after truncation so it survives a long body.
+    const body = truncateOutput(lines.join("\n"), env.config.maxOutputBytes);
     const source = indexOutput(env, cmd.label, stdout, 0);
     return {
       label: cmd.label,
       command: cmd.command,
-      output: truncateOutput(lines.join("\n"), env.config.maxOutputBytes),
+      output: note === "" ? body : `${body}\n${note.trimStart()}`,
       source,
     };
   } catch (err) {
