@@ -180,10 +180,10 @@ The extension keeps a small diagnostic log in `<data dir>/logs/`, by default `~/
 | Level | What you will find there |
 |---|---|
 | `ERROR` | a hook or tool body failed inside the fail-safe (label and stack), or the store could not be opened, with the real SQLite error |
-| `WARN` | a tool returned an error of its own, or `node:sqlite` is unavailable in this Node build |
+| `WARN` | a tool returned an error of its own, or `node:sqlite` is unavailable in this Node build. For a failed tool only its reason is kept: the first line of the error, cut at 200 characters, with URLs reduced to scheme and host. Script output and denied command text never reach the log (a denied `pi_ctx_batch_execute` call is logged as a fixed sentence); a reason may name a project path or a source name |
 | `INFO` | the extension loaded (version, data directory, Node version), a schema migration was applied, a prune deleted rows |
 
-Prompts, tool inputs, file contents and command text are never logged. Lines are cut at 1000 characters, a stack at six lines, and each day's file stops at 5 MiB after one closing line, so a hook that fails on every call cannot grow it without bound. Day files older than `logRetentionDays` (default 7) are deleted when a session starts. Logging can itself fail, for example on a read-only home: the extension then keeps working and simply stops writing.
+Prompts, tool inputs, file contents and command text are never logged. Lines are cut at 1000 characters, a stack at six lines, and each day's file stops at 5 MiB after one closing line (the size is re-read before every write, so several Pi processes share one cap), so a hook that fails on every call cannot grow it without bound. Day files older than `logRetentionDays` (default 7) are deleted when a session starts. Logging can itself fail, for example on a read-only home: the extension then keeps working and simply stops writing.
 
 `pi_ctx_doctor` and `/pi-ctx-doctor` end with a `logs` check that names the folder and how many problems today's file holds. To follow a session live:
 

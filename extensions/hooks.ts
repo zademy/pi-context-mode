@@ -4,7 +4,7 @@ import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@earendil-
 import type { Config } from "../src/config.ts";
 import { compactToolResultContent, type ToolResultBlock } from "../src/compress.ts";
 import { openDb, type Db } from "../src/db.ts";
-import { failSafe } from "../src/failsafe.ts";
+import { debugStderr, failSafe } from "../src/failsafe.ts";
 import { routingText } from "../src/prompt.ts";
 import { pruneStore } from "../src/retention.ts";
 import { evaluateToolCall } from "../src/routing.ts";
@@ -86,6 +86,9 @@ export class PiRuntime {
     if (typeof projectDir === "string" && projectDir !== "") {
       this.env.projectDir = projectDir;
     }
+    // Housekeeping that needs no store: old day files go even when the store
+    // cannot open, which is exactly when the log matters most.
+    await failSafe("logs", () => pruneLogs(this.logger.logDir, this.env.config.logRetentionDays));
     if (this.db === null) {
       const dataDir = this.env.config.dataDir;
       try {
@@ -96,7 +99,8 @@ export class PiRuntime {
       let opened: Db | null = null;
       try {
         opened = await openDb(join(dataDir, "store.db"), {
-          onMigrate: (from, to) => this.logger.info("store", `migrated schema from v${from} to v${to}`),
+          onMigrate: (from, to) =>
+            this.logger.info("store", from === 0 ? `created at schema v${to}` : `migrated schema from v${from} to v${to}`),
         });
       } catch (err) {
         // Named for doctor and logged with the real reason: until now any open
@@ -106,6 +110,7 @@ export class PiRuntime {
         this.env.sessions = null;
         this.env.storeError = err instanceof Error ? err.message : String(err);
         this.logger.error("store", err, { dataDir });
+        debugStderr(`store failed: ${this.env.storeError}`);
         await this.logger.flush();
         return;
       }
@@ -135,31 +140,25 @@ export class PiRuntime {
     return this.logger.flush();
   }
 
-  /** Housekeeping once per session start: retention of the store and of the logs. */
+  /** Store retention, once per session start, behind the same fail-safe as the hooks. */
   private async maintain(): Promise<void> {
     const db = this.db;
     const config = this.env.config;
-    if (db !== null) {
-      try {
-        const pruned = await pruneStore(db, {
-          cacheDir: join(config.dataDir, "cache"),
-          retentionDays: config.retentionDays,
-        });
-        if (!pruned.skipped && pruned.contentDeleted + pruned.eventsDeleted + pruned.cacheDeleted > 0) {
-          this.logger.info("retention", "pruned old rows and cache files", {
-            content: pruned.contentDeleted,
-            events: pruned.eventsDeleted,
-            cache: pruned.cacheDeleted,
-          });
-        }
-      } catch (err) {
-        this.logger.error("retention", err);
-      }
+    if (db === null) {
+      return;
     }
-    try {
-      await pruneLogs(this.logger.logDir, config.logRetentionDays);
-    } catch (err) {
-      this.logger.error("logs", err);
+    const pruned = await failSafe("retention", () =>
+      pruneStore(db, {
+        cacheDir: join(config.dataDir, "cache"),
+        retentionDays: config.retentionDays,
+      }),
+    );
+    if (pruned && !pruned.skipped && pruned.contentDeleted + pruned.eventsDeleted + pruned.cacheDeleted > 0) {
+      this.logger.info("retention", "pruned old rows and cache files", {
+        content: pruned.contentDeleted,
+        events: pruned.eventsDeleted,
+        cache: pruned.cacheDeleted,
+      });
     }
   }
 

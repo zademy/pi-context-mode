@@ -62,7 +62,9 @@ export async function runBatch(args: BatchArgs, env: ToolEnv, signal?: AbortSign
         env.config.routing,
       );
       if (decision.action === "deny") {
-        return toolError("pi_ctx_batch_execute", decision.reason);
+        // The reason quotes the denied command for the model; the log gets a
+        // fixed sentence instead.
+        return { ...toolError("pi_ctx_batch_execute", decision.reason), summary: "a command was denied by routing" };
       }
     }
 

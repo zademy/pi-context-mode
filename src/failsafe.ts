@@ -8,6 +8,17 @@ export function setFailSafeReporter(next: ((label: string, err: unknown) => void
   reporter = next;
 }
 
+/** Mirror one line to stderr when `PI_CONTEXT_MODE_DEBUG=1`; never throws. */
+export function debugStderr(message: string): void {
+  try {
+    if (process.env.PI_CONTEXT_MODE_DEBUG === "1") {
+      process.stderr.write(`[pi-context-mode] ${message}\n`);
+    }
+  } catch {
+    // Error reporting must never break a turn.
+  }
+}
+
 export async function failSafe<T>(
   label: string,
   fn: () => Promise<T> | T,
@@ -35,9 +46,7 @@ function reportError(label: string, err: unknown, onError?: (label: string, err:
       onError(label, err);
       return;
     }
-    if (process.env.PI_CONTEXT_MODE_DEBUG === "1") {
-      process.stderr.write(`[pi-context-mode] ${label} failed: ${formatError(err)}\n`);
-    }
+    debugStderr(`${label} failed: ${formatError(err)}`);
   } catch {
     // Error reporting must never break a turn.
   }

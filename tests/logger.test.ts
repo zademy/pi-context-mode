@@ -1,14 +1,16 @@
 import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
-import { readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdtempSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFile, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   LOG_FILE_PREFIX,
   Logger,
+  MAX_PENDING_ENTRIES,
   countIssuesIn,
+  issuesTodayIn,
   logFileName,
   pruneLogs,
 } from "../src/logger.ts";
@@ -149,6 +151,103 @@ test("a new local day starts a new file and lifts the cap", async (t) => {
   assert.match((await linesOf(logger.todayFile()))[0], /^2026-12-22T08:30:00\.005[+-]\d{2}:\d{2}  INFO   session: a new day$/);
 });
 
+test("a message with newlines, tabs or control characters is flattened to one line", async (t) => {
+  const logDir = makeDir(t);
+  const logger = new Logger({ logDir, now: EVENING });
+  logger.warn("tool pi_ctx_execute", "exit code 3\nfirst output line\r\nsecond\ttabbed\u0000nul");
+  logger.error("hook", new Error("multi\nline message"));
+  await logger.flush();
+  const text = await readFile(logger.todayFile(), "utf8");
+  const lines = text.split("\n").filter((line) => line !== "");
+  const entries = lines.filter((line) => !line.startsWith("    "));
+  assert.equal(entries.length, 2, `one entry line each; stack lines are indented (${lines.length} lines total)`);
+  assert.match(entries[0], /^2026-12-21T20:00:00\.123[+-]\d{2}:\d{2}  WARN   tool pi_ctx_execute: exit code 3 first output line second tabbed nul$/);
+  assert.match(entries[1], /  ERROR  hook: multi line message$/);
+  assert.equal(/[\r\n\t\u0000]/.test(lines.join("")), false);
+  assert.equal(logger.countTodayIssues(), 2);
+});
+
+test("two loggers on the same day file keep lines whole, in order per writer, and share the cap", async (t) => {
+  const logDir = makeDir(t);
+  const first = new Logger({ logDir, now: EVENING, maxFileBytes: 900 });
+  const second = new Logger({ logDir, now: EVENING, maxFileBytes: 900 });
+  first.setSession("p1");
+  second.setSession("p2");
+  for (let i = 0; i < 6; i += 1) {
+    first.warn("p1", `entry ${i} ${"a".repeat(30)}`);
+    second.warn("p2", `entry ${i} ${"b".repeat(30)}`);
+  }
+  await Promise.all([first.flush(), second.flush()]);
+
+  const text = await readFile(join(logDir, TODAY_FILE), "utf8");
+  const lines = text.split("\n").filter((line) => line !== "");
+  for (const line of lines) {
+    assert.match(line, /^\S+  (WARN|INFO)   (\[p[12]\]  )?[\w ]+: /, `whole line: ${JSON.stringify(line)}`);
+  }
+  const perWriter = (id: string) =>
+    lines
+      .filter((line) => line.includes(`[${id}]`))
+      .map((line) => Number(/entry (\d)/.exec(line)?.[1]))
+      .filter((n) => !Number.isNaN(n));
+  assert.deepEqual(perWriter("p1"), perWriter("p1").slice().sort((a, b) => a - b), "p1 entries stay in order");
+  assert.deepEqual(perWriter("p2"), perWriter("p2").slice().sort((a, b) => a - b), "p2 entries stay in order");
+  // Both writers count each other's bytes: the file stops near the cap instead
+  // of growing to two caps.
+  assert.ok(Buffer.byteLength(text, "utf8") <= 900 + 400, `file is ${Buffer.byteLength(text, "utf8")} bytes`);
+  assert.match(lines[lines.length - 1], /log file reached its \d+ byte cap/);
+});
+
+test("a removed log directory is recreated on the next write", async (t) => {
+  const root = makeDir(t);
+  const logDir = join(root, "logs");
+  const logger = new Logger({ logDir, now: EVENING });
+  logger.info("session", "before");
+  await logger.flush();
+  rmSync(logDir, { recursive: true, force: true });
+
+  logger.info("session", "after");
+  await logger.flush();
+
+  const lines = await linesOf(join(logDir, TODAY_FILE));
+  assert.equal(lines.length, 1, `only the entry written after the folder came back: ${JSON.stringify(lines)}`);
+  assert.ok(lines[0].endsWith("INFO   session: after"), lines[0]);
+});
+
+test("entries past the pending limit are dropped while a write stalls, and flush gives up after two seconds", async (t) => {
+  const logDir = makeDir(t);
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let stalling = true;
+  const logger = new Logger({
+    logDir,
+    now: EVENING,
+    // The first write hangs until released; a disk that stalls.
+    sink: async (file, text) => {
+      if (stalling) {
+        stalling = false;
+        await gate;
+      }
+      await appendFile(file, text, "utf8");
+    },
+  });
+  logger.info("tool", "the entry that stalls");
+  for (let i = 0; i < 3000; i += 1) {
+    logger.info("tool", `queued ${i}`);
+  }
+
+  const started = Date.now();
+  await logger.flush();
+  const elapsed = Date.now() - started;
+  assert.ok(elapsed >= 1900 && elapsed < 2600, `flush gives up after about two seconds (${elapsed} ms)`);
+  assert.equal(logger.droppedPending, 3001 - MAX_PENDING_ENTRIES, "only a bounded number of entries is held in memory");
+
+  release();
+  await logger.flush();
+  assert.equal((await linesOf(logger.todayFile())).length, MAX_PENDING_ENTRIES);
+});
+
 test("many entries are written in order and flush waits for all of them", async (t) => {
   const logDir = makeDir(t);
   const logger = new Logger({ logDir, now: EVENING });
@@ -192,6 +291,16 @@ test("countTodayIssues counts ERROR and WARN lines of today's file and is null w
   await logger.flush();
   assert.equal(logger.countTodayIssues(), 3);
   assert.equal(countIssuesIn(join(logDir, "missing.log")), null);
+});
+
+test("issuesTodayIn is null when today's file cannot be read at all", async (t) => {
+  const logDir = makeDir(t);
+  const logger = new Logger({ logDir, now: EVENING });
+  assert.equal(issuesTodayIn(logDir), null, "no file yet");
+  // A directory where the file should be: reading it fails with EISDIR, not ENOENT.
+  mkdirSync(logger.todayFile(), { recursive: true });
+  assert.equal(issuesTodayIn(logDir), null, "any read error means \"unknown\", never a thrown error");
+  assert.equal(countIssuesIn(logger.todayFile()), null);
 });
 
 test("pruneLogs deletes day files older than retentionDays and keeps the rest", async (t) => {

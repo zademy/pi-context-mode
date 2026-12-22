@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "../src/config.ts";
 import { failSafe, setFailSafeReporter } from "../src/failsafe.ts";
+import { logSummary } from "../src/logger.ts";
 import { runDoctor, runPurge, runStats } from "../src/tools/admin.ts";
 import { runBatch } from "../src/tools/batch.ts";
 import { runExecute, runExecuteFile } from "../src/tools/execute.ts";
@@ -55,7 +56,7 @@ export default function piContextMode(pi: ExtensionAPI): void {
   // mirroring it to stderr.
   setFailSafeReporter((label, err) => runtime.logger.error(label, err));
   runtime.logger.info("load", `pi-context-mode ${readVersion()} loaded`, {
-    dataDir: config.dataDir,
+    dataDir: abbreviateHome(config.dataDir),
     node: process.version,
   });
 
@@ -101,9 +102,10 @@ async function executeTool(
   const value: ToolResult = result ?? { text: `${name}: internal error`, isError: true };
   const isError = value.isError === true;
   // A catch inside failSafe is already logged as an error by the reporter; a
-  // tool that reports a failure of its own is worth a warning.
+  // tool that reports a failure of its own is worth one line. Only its reason:
+  // the full text can quote commands, URLs or the script's output.
   if (result !== undefined && isError) {
-    runtime.logger.warn(`tool ${name}`, value.text);
+    runtime.logger.warn(`tool ${name}`, value.summary ?? logSummary(value.text));
   }
   return {
     content: [{ type: "text", text: value.text }],
@@ -141,4 +143,12 @@ function readVersion(): string {
   } catch {
     return "unknown";
   }
+}
+
+/** `~/rest/of/path` for anything under the home directory: these lines get shared. */
+function abbreviateHome(path: string): string {
+  const home = homedir();
+  return path === home || path.startsWith(`${home}/`) || path.startsWith(`${home}\\`)
+    ? `~${path.slice(home.length)}`
+    : path;
 }

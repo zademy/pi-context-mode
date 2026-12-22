@@ -766,6 +766,82 @@ test("the entry logs its load line with the version and flushes on session_shutd
     /^\S+  INFO   load: pi-context-mode \d+\.\d+\.\d+ loaded dataDir=\S+ node=v\d+\.\d+\.\d+/m,
     text,
   );
+  // A brand-new store is reported as created, not as migrated from nothing.
+  assert.match(text, /^\S+  INFO   \[s-load\]  store: created at schema v2$/m, text);
+});
+
+test("a failing script run is logged as its reason only, never the script's output", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-privacy-", "s-privacy");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  const failed = await pi.tools
+    .get("pi_ctx_execute")!
+    .execute("call", { language: "javascript", code: 'console.log("SECRETOUTPUTMARKER from a file"); console.error("SECRETERRMARKER"); process.exit(3)' });
+  assert.equal(failed.isError, true);
+  assert.ok(resultText(failed).includes("SECRETOUTPUTMARKER"), "the model still sees the output tail");
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  WARN   \[s-privacy\]  tool pi_ctx_execute: pi_ctx_execute: exit code 3$/m, text);
+  assert.equal(text.includes("SECRETOUTPUTMARKER"), false, "stdout must never reach the log");
+  assert.equal(text.includes("SECRETERRMARKER"), false, "stderr must never reach the log");
+});
+
+test("a denied batch command is logged without the command or its URL", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-deny-", "s-deny");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  const denied = await pi.tools.get("pi_ctx_batch_execute")!.execute("call", {
+    commands: ['curl "https://example.test/data?token=SECRETTOKEN"', 'node -e "console.log(fetch(\"https://example.test/x?k=SECRETKEY\"))"'],
+  });
+  assert.equal(denied.isError, true);
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  WARN   \[s-deny\]  tool pi_ctx_batch_execute: a command was denied by routing$/m, text);
+  assert.equal(/SECRET(TOKEN|KEY)/.test(text), false, `no command text or URL query in the log:\n${text}`);
+});
+
+test("URLs inside tool errors are reduced to scheme and host in the log", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-url-", "s-url");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response("no", { status: 404, statusText: "Not Found" })) as typeof fetch;
+  try {
+    const failed = await pi.tools
+      .get("pi_ctx_fetch_and_index")!
+      .execute("call", { url: "https://example.test/private/page?token=SECRETQUERY#SECRETFRAG" });
+    assert.equal(failed.isError, true);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  WARN   \[s-url\]  tool pi_ctx_fetch_and_index: pi_ctx_fetch_and_index: fetch failed for https:\/\/example\.test\S*: HTTP 404/m, text);
+  assert.equal(/SECRET(QUERY|FRAG)/.test(text), false, `no URL path, query or fragment in the log:\n${text}`);
+});
+
+test("day logs are pruned even when the store cannot be opened", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-log-prune-open-");
+  mkdirSync(join(dirs.dataDir, "store.db"));
+  const logDir = join(dirs.dataDir, "logs");
+  mkdirSync(logDir, { recursive: true });
+  const stale = join(logDir, `${LOG_FILE_PREFIX}2026-12-01.log`);
+  writeFileSync(stale, "line\n", "utf8");
+  const past = new Date(Date.now() - 20 * 86_400_000);
+  utimesSync(stale, past, past);
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s-nostore" });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  assert.equal(existsSync(stale), false, "the log folder is maintained without a store");
+  assert.match(await readDayLog(dirs), /ERROR  \[s-nostore\]  store: /);
 });
 
 test("a failing hook lands in the day log with its label and session", async (t) => {

@@ -16,6 +16,8 @@ export type SearchHit = {
 export interface ToolResult {
   text: string;
   isError?: boolean;
+  /** One safe line for the day log when `text` may quote commands, URLs or output. */
+  summary?: string;
 }
 
 export interface ToolEnv {
