@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { LOG_LEVELS, type LogLevel } from "./logger.ts";
 
 export interface Config {
   enabled: boolean;
@@ -14,6 +15,8 @@ export interface Config {
   maxCaptureBytes: number;
   maxFetchBytes: number;
   retentionDays: number;
+  logLevel: LogLevel;
+  logRetentionDays: number;
 }
 
 export interface NumericLimit {
@@ -35,6 +38,7 @@ export const NUMERIC_LIMITS = {
   maxCaptureBytes: { min: 65_536, max: 536_870_912, integer: true },
   maxFetchBytes: { min: 65_536, max: 268_435_456, integer: true },
   retentionDays: { min: 0, max: 3650, integer: false },
+  logRetentionDays: { min: 0, max: 365, integer: true },
 } as const satisfies Record<string, NumericLimit>;
 
 export type NumericConfigKey = keyof typeof NUMERIC_LIMITS;
@@ -50,6 +54,8 @@ export const DEFAULT_CONFIG: Omit<Config, "dataDir"> = {
   maxCaptureBytes: 8_388_608,
   maxFetchBytes: 5_242_880,
   retentionDays: 30,
+  logLevel: "info",
+  logRetentionDays: 7,
 };
 
 const ROUTING_KEYS = ["curl", "wget", "largeRead", "shellFetch"] as const;
@@ -69,6 +75,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxCaptureBytes: DEFAULT_CONFIG.maxCaptureBytes,
     maxFetchBytes: DEFAULT_CONFIG.maxFetchBytes,
     retentionDays: DEFAULT_CONFIG.retentionDays,
+    logLevel: DEFAULT_CONFIG.logLevel,
+    logRetentionDays: DEFAULT_CONFIG.logRetentionDays,
   };
 
   const fileConfig = readConfigFile(join(dataDir, "config.json"));
@@ -101,6 +109,10 @@ function readConfigFile(path: string): Record<string, unknown> | undefined {
 function applyFileConfig(config: Config, raw: Record<string, unknown>, env: NodeJS.ProcessEnv): void {
   if (typeof raw.enabled === "boolean") {
     config.enabled = raw.enabled;
+  }
+  // Exact match on purpose: a typo must fall back, not pick a neighbouring level.
+  if (typeof raw.logLevel === "string" && (LOG_LEVELS as readonly string[]).includes(raw.logLevel)) {
+    config.logLevel = raw.logLevel as LogLevel;
   }
   if (typeof raw.dataDir === "string" && raw.dataDir !== "") {
     config.dataDir = env.PI_CONTEXT_MODE_DIR || raw.dataDir;
