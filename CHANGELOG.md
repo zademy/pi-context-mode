@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- When Pi truncates a `bash` output to its last 50 KB (or 2000 lines) and saves the complete output to a file, the `tool_result` hook now stores that complete file under `res:bash:<epoch>` and replaces the tail with a summary of about 2.5 KB: what happened, the start and the end of the output, and the `pi_ctx_get` retrieval line. The complete output can then be paged with `pi_ctx_get`. It is logged at `INFO` as normal operation; only a full-output file that cannot be read is a `WARN`. Files larger than `maxCaptureBytes` are stored as a prefix.
+- When Pi truncates a `bash` output to its last 50 KB (or 2000 lines) and saves the complete output to a file, the `tool_result` hook now stores that complete file under `res:bash:<epoch>` and replaces the tail with a summary of about 2.5 KB: what happened, the start and the end of the output, and the `pi_ctx_get` retrieval line. The complete output can then be paged with `pi_ctx_get`. It is logged at `INFO` as normal operation; only a full-output file that cannot be read is a `WARN`. Files larger than `maxCaptureBytes` are stored as a prefix. Only the file Pi's own shell tools report in `details.fullOutputPath` is opened; a path that merely appears in a tool's output is ignored.
 
 ### Changed
 
