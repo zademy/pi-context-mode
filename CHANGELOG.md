@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Added
+
+- A diagnostic log under `<data dir>/logs/`, one file per day (`pi-context-mode-YYYY-MM-DD.log`), with a local timestamp, level, session id and label on every line. It records every fail-safe failure with its stack (`ERROR`), tool errors and an unavailable `node:sqlite` (`WARN`), and lifecycle events: the loaded version, an applied schema migration, a prune that deleted rows (`INFO`). Prompts, tool inputs, file contents and command text are never logged. Lines are cut at 1000 characters, stacks at six lines, each day's file stops at 5 MiB, and day files older than `logRetentionDays` are removed at session start.
+- `logLevel` (`error`, `warn` or `info`; default `info`) and `logRetentionDays` (default 7, `0` keeps every file).
+- `pi_ctx_doctor` and `/pi-ctx-doctor` end with a `logs` check naming the folder and today's problem count.
+
+### Changed
+
+- A store that cannot be opened is reported with its real error (`the store could not be opened: …`) instead of the misleading "node:sqlite is unavailable in this Node build", and the error is logged.
+- Fail-safe failures are no longer visible only with `PI_CONTEXT_MODE_DEBUG=1`; the variable still mirrors them to stderr.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
@@ -87,7 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration through `<data dir>/config.json` and the `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED`, `PI_CONTEXT_MODE_DEBUG`, and `PI_CODING_AGENT_DIR` environment variables.
 - Test suite, live check script, installation guide, CI test matrix, and release workflow.
 
-[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.4.0
 [0.3.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.3.0
 [0.2.1]: https://github.com/zademy/pi-context-mode/releases/tag/v0.2.1
 [0.2.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.2.0
