@@ -7,6 +7,9 @@ export interface TextChunk {
 
 const HEADING_PATTERN = /^#{1,6} /;
 const FENCE_OPEN_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
+// Cuts prefer the last of these in the second half of a window, so a JSON
+// one-liner is cut between elements and a log at the end of a line.
+const SPLIT_SEPARATORS = [",", "}", "]", ")", ";", " ", "\t", "\n"];
 
 export function chunkText(text: string, maxChars: number = DEFAULT_CHUNK_CHARS): TextChunk[] {
   if (typeof text !== "string" || text.trim() === "") {
@@ -18,6 +21,50 @@ export function chunkText(text: string, maxChars: number = DEFAULT_CHUNK_CHARS):
     parts.push(...splitOversized(section, limit));
   }
   return parts.map((part, index) => ({ index, text: part }));
+}
+
+/**
+ * Cut `text` into pieces of at most `maxChars` UTF-16 code units without
+ * losing a character: `pieces.join("") === text`. A cut never sits between
+ * the two halves of a surrogate pair, and prefers a separator in the second
+ * half of the window so tokens are broken as little as possible.
+ */
+export function hardSplit(text: string, maxChars: number): string[] {
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : DEFAULT_CHUNK_CHARS;
+  if (text === "") {
+    return [];
+  }
+  const pieces: string[] = [];
+  let start = 0;
+  while (start < text.length) {
+    const end = start + limit >= text.length ? text.length : preferredCut(text, start, start + limit, limit);
+    pieces.push(text.slice(start, end));
+    start = end;
+  }
+  return pieces;
+}
+
+function preferredCut(text: string, start: number, end: number, limit: number): number {
+  const lowest = start + Math.max(1, Math.floor(limit / 2));
+  // Search inside the window only. A backward search from `end` over the whole
+  // prefix finds nothing in separator-free text and makes the split quadratic.
+  const window = text.slice(lowest, end);
+  let separatorAt = -1;
+  for (const separator of SPLIT_SEPARATORS) {
+    const at = window.lastIndexOf(separator);
+    if (at > separatorAt) {
+      separatorAt = at;
+    }
+  }
+  let cut = separatorAt === -1 ? end : lowest + separatorAt + 1;
+  if (isHighSurrogate(text.charCodeAt(cut - 1))) {
+    cut -= 1;
+  }
+  return cut > start ? cut : Math.min(start + 2, end);
+}
+
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
 }
 
 interface FenceState {
@@ -97,22 +144,22 @@ function splitOversized(section: string, maxChars: number): string[] {
     return [section];
   }
   const blocks = splitBlocks(section);
-  if (blocks.length <= 1) {
-    return [section];
-  }
+  // A block with no blank lines (a JSON array, a long log) is cut into pieces
+  // of its own, so every chunk can be paged through with pi_ctx_get.
+  const pieces = blocks.flatMap((block) => hardSplit(block, maxChars));
   const parts: string[] = [];
   let current = "";
-  for (const block of blocks) {
+  for (const piece of pieces) {
     if (current === "") {
-      current = block;
+      current = piece;
       continue;
     }
-    if (current.length + block.length + 2 <= maxChars) {
-      current = `${current}\n\n${block}`;
+    if (current.length + piece.length + 2 <= maxChars) {
+      current = `${current}\n\n${piece}`;
       continue;
     }
     parts.push(current);
-    current = block;
+    current = piece;
   }
   if (current !== "") {
     parts.push(current);

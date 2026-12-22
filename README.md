@@ -12,7 +12,7 @@
 [![License](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)
 
 <p align="center">
-  <img src="docs/images/pi-context-mode-hero.png" alt="pi-context-mode for Pi: nine native pi_ctx_* tools, zero MCP, SQLite + FTS5" width="100%" />
+  <img src="docs/images/pi-context-mode-hero.png" alt="pi-context-mode for Pi: ten native pi_ctx_* tools, zero MCP, SQLite + FTS5" width="100%" />
 </p>
 
 [What it does](#what-it-does) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Compatibility](#compatibility-and-non-interference) · [Development](#development)
@@ -21,18 +21,19 @@
 
 ---
 
-`pi-context-mode` registers nine `pi_ctx_*` tools, the `/pi-ctx-doctor` and `/pi-ctx-stats` commands, and native Pi hooks that block oversized reads and downloads, compact large JSON results into SQLite, and keep a small session summary across compaction.
+`pi-context-mode` registers ten `pi_ctx_*` tools, the `/pi-ctx-doctor` and `/pi-ctx-stats` commands, and native Pi hooks that block oversized reads and downloads, compact large JSON results into SQLite, and keep a small session summary across compaction.
 
 It is written from scratch for Pi: **it does not use MCP**, **it has zero runtime npm dependencies**, and **it needs no build step**. It runs inside the Pi process and uses `node:sqlite` with FTS5 when available. The tests run directly on Node.js 22.19+ (TypeScript type stripping).
 
 ## What it does
 
-- **Nine native tools** (`pi_ctx_*`) for running code, reading project files without printing them, running commands in batches, indexing text, searching indexed content and session events, fetching pages as markdown, viewing statistics, checking health, and purging data.
+- **Ten native tools** (`pi_ctx_*`) for running code, reading project files without printing them, running commands in batches, indexing text, searching indexed content and session events, reading stored content back in full, fetching pages as markdown, viewing statistics, checking health, and purging data.
 - **Tool call routing** (the `tool_call` hook): blocks `bash` commands that run `curl` or `wget` and would dump raw page bytes (unless they write to a file with `-o` or `-O`), inline scripts containing `fetch()` or `requests.`, and an unbounded `read` on files larger than 1 MB. The block message names the recommended `pi_ctx_*` alternative. Only `bash` and `read` are blocked; `pi_ctx_*` and all other tools always pass.
-- **Result compaction** (the `tool_result` hook): a JSON array or object larger than `compressThresholdBytes` is replaced, before the model sees it, with a count/key summary, a short preview, and a retrieval line pointing to `pi_ctx_search`. The raw output is indexed under `res:<tool>:<epoch>`. Non-JSON text, images, invalid JSON, binaries, and small results pass through unchanged.
+- **Result compaction** (the `tool_result` hook): a JSON array or object larger than `compressThresholdBytes` is replaced, before the model sees it, with a count/key summary, a short preview, and a retrieval line pointing to `pi_ctx_get`, which reads the stored original back in full. The raw output is indexed under `res:<tool>:<epoch>`. Non-JSON text, images, invalid JSON, binaries, and small results pass through unchanged.
 - **Prompt section** (the `before_agent_start` hook): adds the routing rules at `systemPromptOptions.sections["pi-context-mode"]`. Pi compares sections against the previous prompt, so the cache prefix stays intact and other extensions' sections are untouched.
 - **Session memory** (the `message_end`, `tool_result`, `session_before_compact`, and `session_compact` hooks): stores prompts, bash commands, edited files, tool errors, and compaction markers in SQLite, all searchable with `pi_ctx_search`, including across sessions in the same project. Compaction is observed, never replaced: in `session_compact` the extension injects a short "what was in progress" summary with `pi.sendMessage` (`deliverAs: "nextTurn"`, `display: false`) alongside Pi's own summary.
 - **Fail-safe behavior**: every hook and every tool `execute` is wrapped. An internal error degrades to doing nothing (or to a readable tool error) and never breaks a turn. With `PI_CONTEXT_MODE_DEBUG=1`, fail-safe errors are written to stderr.
+- **Bounded by default.** A sandboxed process keeps at most `maxCaptureBytes` (8 MiB) of each of stdout and stderr in memory, a fetched page contributes at most `maxFetchBytes` (5 MiB), and the store deletes content, session events and cached pages older than `retentionDays` (30) when a session starts. Every limit is configurable.
 
 ## Requirements
 
@@ -76,7 +77,7 @@ Restart Pi or run `/reload` after changing the configuration. This extension nev
 
 ## Tools
 
-The nine tools are registered as native Pi tools (`pi.registerTool`). None of them shadows a built-in name.
+The ten tools are registered as native Pi tools (`pi.registerTool`). None of them shadows a built-in name.
 
 | Tool | Parameters | What it does |
 |---|---|---|
@@ -85,9 +86,10 @@ The nine tools are registered as native Pi tools (`pi.registerTool`). None of th
 | `pi_ctx_batch_execute` | `commands` (strings or `{ label?, command }`), optional `queries`, `concurrency` | Runs labeled shell commands in parallel (each subject to the same routing rules), indexes every non-empty output, truncates the visible output, and answers `queries` in the same call. |
 | `pi_ctx_index` | `content`, optional `source` | Splits markdown or plain text into chunks and indexes them in the FTS5 store under `source` (default `index:<epoch>`). Reusing a `source` appends chunks and can duplicate content; use a new source to separate or replace content. |
 | `pi_ctx_search` | `queries` (string or array), optional `source`, `sort` (`relevance`\|`timeline`), `session` (`current` or an id), `mode` (`and`\|`or`) | Unified search over indexed content and captured session events. One hit per line, with events labeled by session and date. |
+| `pi_ctx_get` | `source`, optional `chunk_index` | Reads back the full stored text of a source: all chunks in order, or only `chunk_index` (0-based). Output is truncated to `maxOutputBytes`; when that happens the result says how to page through the chunks. This is the retrieval path for compacted results. |
 | `pi_ctx_fetch_and_index` | `url` or `requests` (`{ url, source? }[]`), optional `source`, `ttl`, `concurrency` | Fetches pages, converts HTML to markdown (hand-written, zero dependencies), caches by URL for `ttl` hours (default `fetchTtlHours`), indexes the full text, and returns a short preview per `source`. |
-| `pi_ctx_stats` | none | Reports chunks, bytes, sources, events, sessions, and the data directory. |
-| `pi_ctx_doctor` | none | Read-only checks: a `node:sqlite` ping, data directory writability, detected runtimes, and a warning if a leftover `mcpServers["open-context-mode"]` entry exists in `mcp.json`. Never modifies `mcp.json`. |
+| `pi_ctx_stats` | none | Reports chunks, bytes, sources, events, sessions, the store size on disk, the retention window, and the data directory. |
+| `pi_ctx_doctor` | none | Read-only checks: a `node:sqlite` ping, data directory writability (with the store size on disk), detected runtimes, and a warning if a leftover `mcpServers["open-context-mode"]` entry exists in `mcp.json`. Never modifies `mcp.json`. |
 | `pi_ctx_purge` | `scope` (`source`\|`project`\|`all`), optional `target`, `confirm: true` | Destructive cleanup of content and events. Requires `confirm: true`; `target` is required for `scope: "source"`. |
 
 `pi_ctx_index` and `pi_ctx_purge` use `executionMode: "sequential"` so their writes to the store do not race with other tool calls in the same turn.
@@ -98,14 +100,14 @@ URLs passed to `pi_ctx_fetch_and_index` are supplied by the caller; the expected
 
 | Command | Description |
 |---|---|
-| `/pi-ctx-doctor` | Runs the same read-only checks as `pi_ctx_doctor`: `node:sqlite` store ping, data directory writability, sandbox runtimes, and a leftover `mcpServers["open-context-mode"]` entry in `mcp.json` (warning only). |
-| `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, and the data directory. |
+| `/pi-ctx-doctor` | Runs the same read-only checks as `pi_ctx_doctor`: `node:sqlite` store ping, data directory writability and store size, sandbox runtimes, and a leftover `mcpServers["open-context-mode"]` entry in `mcp.json` (warning only). |
+| `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, the store size on disk, the retention window, and the data directory. |
 
 There is no slash command to purge; `pi_ctx_purge` remains model-only with its `confirm: true` guard.
 
 ## Configuration
 
-Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-context-mode/` (Pi sets `PI_CODING_AGENT_DIR` when you use `--agent-dir`). You can change the location with `PI_CONTEXT_MODE_DIR`. The directory contains `store.db` (SQLite with WAL and FTS5), `cache/` for fetched pages, and an optional `config.json`. `config.json` is **never created automatically**; if it is missing or malformed, the defaults are used.
+Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-context-mode/` (Pi sets `PI_CODING_AGENT_DIR` when you use `--agent-dir`). You can change the location with `PI_CONTEXT_MODE_DIR`. The directory contains `store.db` (SQLite with WAL and FTS5), `cache/` for fetched pages, and an optional `config.json`. `config.json` is **never created automatically**; if it is missing or malformed, the defaults are used. The store maintains itself: indexed content, session events and cache files older than `retentionDays` are deleted when a session starts (at most once every six hours), and the SQLite schema is versioned, so a store created by an older release is upgraded in place on first start.
 
 ```json
 {
@@ -116,7 +118,10 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
   "indexThresholdBytes": 5120,
   "maxOutputBytes": 30000,
   "fetchTtlHours": 24,
-  "sandboxTimeoutMs": 30000
+  "sandboxTimeoutMs": 30000,
+  "maxCaptureBytes": 8388608,
+  "maxFetchBytes": 5242880,
+  "retentionDays": 30
 }
 ```
 
@@ -132,6 +137,22 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
 | `maxOutputBytes` | `30000` | Visible truncation limit for stdout and errors from `pi_ctx_execute`, `pi_ctx_execute_file`, and `pi_ctx_batch_execute` |
 | `fetchTtlHours` | `24` | Time-to-live of the on-disk cache used by `pi_ctx_fetch_and_index` |
 | `sandboxTimeoutMs` | `30000` | Default timeout for the sandbox subprocess |
+| `maxCaptureBytes` | `8388608` | Most stdout (and, separately, stderr) bytes kept from one sandboxed run. The process keeps running; the result notes how many bytes were not captured |
+| `maxFetchBytes` | `5242880` | Largest response body `pi_ctx_fetch_and_index` reads into memory; larger pages fail with a clear error |
+| `retentionDays` | `30` | Days to keep indexed content, session events and cached pages; `0` keeps everything |
+
+A numeric value outside its allowed range (or not an integer where one is required) falls back to that key's default, so for example `maxOutputBytes` can never disable truncation.
+
+| Key | Min | Max | Integer |
+|---|---|---|---|
+| `compressThresholdBytes` | `256` | `10485760` | yes |
+| `indexThresholdBytes` | `0` | `10485760` | yes |
+| `maxOutputBytes` | `1024` | `104857600` | yes |
+| `fetchTtlHours` | `0` | `8760` | no |
+| `sandboxTimeoutMs` | `100` | `3600000` | yes |
+| `maxCaptureBytes` | `65536` | `536870912` | yes |
+| `maxFetchBytes` | `65536` | `268435456` | yes |
+| `retentionDays` | `0` | `3650` | no |
 
 ### Environment variables
 
@@ -147,17 +168,20 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
 - **Works alongside other extensions.** `tool_result` handlers chain as middleware in load order. This extension returns a partial `{ content }` patch only when it compacted something and `undefined` otherwise, so other extensions' changes survive. If another extension's patch already turned a huge JSON result into non-JSON text, the extension does not parse it again. `before_agent_start` only sets its own key, `sections["pi-context-mode"]`, preserving other sections.
 - **Never replaces Pi's compaction.** `session_before_compact` is observation only; the extension never returns `compaction` or `{ cancel: true }`. The continuity summary is an additional hidden custom message delivered on the next turn.
 - **Scoped, read-only diagnostics.** `pi_ctx_doctor` and `/pi-ctx-doctor` never create or modify files. Data stays in the configured directory; per-project rows are identified by the project directory in SQLite.
+- **Upgrades in place.** The store's schema carries a version and a list of migration steps; an older `store.db` is migrated inside one transaction on first start, without losing rows.
 
 ## Development
 
 The tests run directly on Node.js 22.19+ (TypeScript type stripping, no build):
 
 ```bash
-npm test      # node --import ./tests/support/host-stub.mjs --test
-node --test   # also works: extension.test.ts imports the host stub
+npm ci              # dev-only toolchain: typescript, @types/node, typebox
+npm run typecheck   # tsc --noEmit
+npm test            # node --import ./tests/support/host-stub.mjs --test
+node --test         # also works: extension.test.ts imports the host stub
 ```
 
-The `host-stub.mjs` preload resolves `typebox` and `@earendil-works/pi-coding-agent` for tests only; production code gets both from the Pi host.
+The `host-stub.mjs` preload resolves `typebox` and `@earendil-works/pi-coding-agent` for tests only; production code gets both from the Pi host. The three dev dependencies exist only for the typecheck: `types/pi-coding-agent.d.ts` mirrors the host API members the extension uses, so the heavy host package stays out of the dependency tree. There is still no build step and no runtime dependency.
 
 The live check runs a real `pi` binary in a temporary `--agent-dir` and copies `auth.json` and `models.json` read-only. It never modifies `~/.pi/agent`:
 
@@ -165,7 +189,7 @@ The live check runs a real `pi` binary in a temporary `--agent-dir` and copies `
 bash scripts/live-check.sh
 ```
 
-It verifies (a) the blocked `bash curl` redirect, (b) `pi_ctx_execute` returning `42`, (c) a large JSON result from `bash` arriving compacted with a `pi_ctx_search` reference, (d) a two-turn session recording a `compaction` event row in `store.db`, and (e) coexistence with `tests/live/coexist-extension.ts` (the `[coexist]` suffix on results and the `other-ext` prompt section survive). It prints PASS/FAIL per check and exits with an error if any check fails. Model calls need provider auth; use `--provider`/`--model` to override the defaults from the copied settings or `--reuse-auth[=DIR]` to choose the source agent directory.
+It verifies (a) the blocked `bash curl` redirect, (b) `pi_ctx_execute` returning `42`, (c) a large JSON result from `bash` arriving compacted with a `pi_ctx_get` reference, (d) a two-turn session recording a `compaction` event row in `store.db`, and (e) coexistence with `tests/live/coexist-extension.ts` (the `[coexist]` suffix on results and the `other-ext` prompt section survive). It prints PASS/FAIL per check and exits with an error if any check fails. Model calls need provider auth; use `--provider`/`--model` to override the defaults from the copied settings or `--reuse-auth[=DIR]` to choose the source agent directory.
 
 ## Uninstall
 

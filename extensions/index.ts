@@ -7,6 +7,7 @@ import { runDoctor, runPurge, runStats } from "../src/tools/admin.ts";
 import { runBatch } from "../src/tools/batch.ts";
 import { runExecute, runExecuteFile } from "../src/tools/execute.ts";
 import { runFetch, runIndex, runSearch } from "../src/tools/index.ts";
+import { runGet } from "../src/tools/get.ts";
 import {
   TOOL_DESCRIPTIONS,
   TOOL_GUIDELINES,
@@ -26,14 +27,15 @@ const RUNNERS: Record<ToolName, Runner> = {
   pi_ctx_execute_file: (params, runtime, signal) =>
     runExecuteFile(params as unknown as Parameters<typeof runExecuteFile>[0], runtime.env, signal),
   pi_ctx_batch_execute: (params, runtime, signal) =>
-    runBatch(params as Parameters<typeof runBatch>[0], runtime.env, signal),
-  pi_ctx_index: (params, runtime) => runIndex(params as Parameters<typeof runIndex>[0], runtime.env),
-  pi_ctx_search: (params, runtime) => runSearch(params as Parameters<typeof runSearch>[0], runtime.env),
+    runBatch(params as unknown as Parameters<typeof runBatch>[0], runtime.env, signal),
+  pi_ctx_index: (params, runtime) => runIndex(params as unknown as Parameters<typeof runIndex>[0], runtime.env),
+  pi_ctx_search: (params, runtime) => runSearch(params as unknown as Parameters<typeof runSearch>[0], runtime.env),
+  pi_ctx_get: (params, runtime) => runGet(params as unknown as Parameters<typeof runGet>[0], runtime.env),
   pi_ctx_fetch_and_index: (params, runtime, signal) =>
     runFetch(params as Parameters<typeof runFetch>[0], runtime.env, signal),
   pi_ctx_stats: (_params, runtime) => runStats(runtime.env),
   pi_ctx_doctor: (_params, runtime) => runDoctor(runtime.env),
-  pi_ctx_purge: (params, runtime) => runPurge(params as Parameters<typeof runPurge>[0], runtime.env),
+  pi_ctx_purge: (params, runtime) => runPurge(params as unknown as Parameters<typeof runPurge>[0], runtime.env),
 };
 
 /** Tool calls that mutate the store run one at a time with sibling calls. */

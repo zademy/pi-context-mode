@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
-import { formatChecks, runDoctor, type Check } from "../src/doctor.ts";
+import { formatBytes, formatChecks, runDoctor, type Check } from "../src/doctor.ts";
 
 function makeTempDir(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(join(tmpdir(), "pi-ctx-doctor-"));
@@ -18,6 +18,40 @@ function makeConfig(dataDir: string): Config {
 
 const HEALTHY_DB = { ping: () => true };
 const RUNNABLE_RUNTIMES: Record<string, string | null> = { javascript: "node", shell: "bash", python: "python3" };
+
+test("a writable data dir check reports the store size on disk when known", (t) => {
+  const dir = makeTempDir(t);
+  const withSize = runDoctor({
+    config: makeConfig(dir),
+    db: HEALTHY_DB,
+    runtimes: RUNNABLE_RUNTIMES,
+    mcpConfigPath: join(dir, "mcp.json"),
+    dataDirWritable: true,
+    storeBytes: 1234567,
+  }).find((c) => /data/i.test(c.name));
+  assert.ok(withSize);
+  assert.equal(withSize.status, "pass");
+  assert.ok(withSize.message.includes(dir));
+  assert.ok(withSize.message.includes("1.2 MB"), withSize.message);
+
+  const withoutSize = runDoctor({
+    config: makeConfig(dir),
+    db: HEALTHY_DB,
+    runtimes: RUNNABLE_RUNTIMES,
+    mcpConfigPath: join(dir, "mcp.json"),
+    dataDirWritable: true,
+  }).find((c) => /data/i.test(c.name));
+  assert.ok(withoutSize);
+  assert.ok(withoutSize.message.endsWith("is writable"), `no size is invented when unknown: ${withoutSize.message}`);
+});
+
+test("formatBytes uses binary units with one decimal", () => {
+  assert.equal(formatBytes(0), "0 B");
+  assert.equal(formatBytes(1023), "1023 B");
+  assert.equal(formatBytes(1536), "1.5 KB");
+  assert.equal(formatBytes(1234567), "1.2 MB");
+  assert.equal(formatBytes(5 * 1024 * 1024 * 1024), "5.0 GB");
+});
 
 test("missing db yields a fail check about node:sqlite", (t) => {
   const dir = makeTempDir(t);

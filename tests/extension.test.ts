@@ -15,7 +15,7 @@ import { TOOL_DESCRIPTIONS, TOOL_GUIDELINES, TOOL_NAMES, TOOL_SNIPPETS } from ".
 import { PiRuntime, registerHooks } from "../extensions/hooks.ts";
 import { FakePi } from "./support/fake-pi.ts";
 
-type TextBlock = { type: string; text?: string };
+type TextBlock = { type: string; text?: string; [key: string]: unknown };
 type ToolCallReturn = { content: TextBlock[]; details?: { ok?: boolean }; isError?: boolean };
 
 function resultText(result: ToolCallReturn): string {
@@ -136,7 +136,7 @@ test("entry with enabled: false in config.json registers nothing", async (t) => 
   assert.equal(pi.handlers.size, 0);
 });
 
-test("enabled entry registers the nine pi_ctx_* tools and the two pi-ctx-* commands", async (t) => {
+test("enabled entry registers the ten pi_ctx_* tools and the two pi-ctx-* commands", async (t) => {
   const dirs = makeEntryDirs(t);
   setEnv(t, {
     PI_CONTEXT_MODE_DISABLED: undefined,
@@ -149,7 +149,7 @@ test("enabled entry registers the nine pi_ctx_* tools and the two pi-ctx-* comma
   entry(pi as unknown as ExtensionAPI);
 
   assert.deepEqual([...pi.tools.keys()].sort(), [...TOOL_NAMES].sort());
-  assert.equal(pi.tools.size, 9);
+  assert.equal(pi.tools.size, 10);
   assert.deepEqual([...pi.commands.keys()].sort(), ["pi-ctx-doctor", "pi-ctx-stats"]);
   for (const name of TOOL_NAMES) {
     const tool = pi.tools.get(name);
@@ -227,6 +227,11 @@ test("entry tools and commands use the session env with the store opened lazily 
   assert.equal(found.details?.ok, true, resultText(found));
   assert.equal(found.isError, false);
   assert.match(resultText(found), /notes/);
+
+  const got = await pi.tools.get("pi_ctx_get")!.execute("call-3", { source: "notes" });
+  assert.equal(got.details?.ok, true, resultText(got));
+  assert.equal(got.isError, false);
+  assert.match(resultText(got), /alpha beta gamma/);
 
   const ctx = pi.context();
   await pi.commands.get("pi-ctx-doctor")!.handler("", ctx);
@@ -343,7 +348,7 @@ test("tool_result compacts an oversized JSON bash result and keeps the raw JSON 
   assert.equal(patch.content![0].type, "text");
   const text = patch.content![0].text ?? "";
   assert.ok(text.includes("JSON array (50 items)"));
-  assert.ok(text.includes("pi_ctx_search"));
+  assert.ok(text.includes("pi_ctx_get"));
   assert.ok(Buffer.byteLength(text, "utf8") < Buffer.byteLength(raw, "utf8"));
 
   const hits = runtime.env.store!.searchContent(["zq42needle"]);
@@ -481,7 +486,7 @@ test("before_agent_start sets the pi-context-mode section and preserves other se
     type: "before_agent_start",
     messageType: "user",
     prompt: "hello",
-    systemPromptOptions: { sections: { other: "keep me" }, selectedTools: [] },
+    systemPromptOptions: { sections: { other: "keep me" } as Record<string, string>, selectedTools: [] },
   };
   const result = await pi.emit("before_agent_start", event);
 
@@ -679,4 +684,47 @@ test("schemas.ts exports a schema for every pi_ctx tool and loads under the host
     assert.notEqual(schemas[name], undefined, `${name} needs a schema`);
     assert.notEqual(schemas[name], null, `${name} needs a schema`);
   }
+});
+
+test("opening a session prunes content and events older than retentionDays", async (t) => {
+  const DAY_MS = 86_400_000;
+  const runtime = await makeRuntime(t, { retentionDays: 30 });
+  await runtime.open("s1");
+  const db = runtime.env.db!;
+  const now = Date.now();
+  const projectDir = runtime.env.projectDir;
+  db.prepare("INSERT OR IGNORE INTO projects (dir) VALUES (?)").run(projectDir);
+  const project = db.prepare("SELECT id FROM projects WHERE dir = ?").get(projectDir) as { id: number };
+  const projectId = Number(project.id);
+  const content = db.prepare(
+    "INSERT INTO content (project_id, source, chunk_index, text, bytes, created_at) VALUES (?, ?, 0, ?, 10, ?)",
+  );
+  content.run(projectId, "old", "oldword lives here", now - 40 * DAY_MS);
+  content.run(projectId, "new", "newword lives here", now - 5 * DAY_MS);
+  const event = db.prepare(
+    "INSERT INTO events (project_id, session_id, kind, text, source, tool, ok, ts) VALUES (?, 's1', 'prompt', ?, 'user', NULL, NULL, ?)",
+  );
+  event.run(projectId, "an old prompt", now - 40 * DAY_MS);
+  event.run(projectId, "a new prompt", now - 5 * DAY_MS);
+  // The first open already recorded a prune; rewind it so the next open runs again.
+  db.prepare("UPDATE meta SET value = '0' WHERE key = 'last_prune_at'").run();
+
+  await runtime.open("s2");
+
+  assert.deepEqual(runtime.env.store!.searchContent(["oldword"]), []);
+  assert.equal(runtime.env.store!.searchContent(["newword"]).length, 1);
+  assert.equal(runtime.env.sessions!.timeline({ session: "s1" }).length, 1);
+});
+
+test("a failing prune never blocks opening the store", async (t) => {
+  const runtime = await makeRuntime(t, { retentionDays: 30 });
+  await runtime.open("s1");
+  // A damaged housekeeping table makes the next prune fail inside its transaction.
+  runtime.env.db!.exec("DROP TABLE meta");
+
+  await runtime.open("s2");
+
+  assert.ok(runtime.env.store, "the store stays available");
+  assert.ok(runtime.env.sessions);
+  assert.equal(runtime.env.store!.index("notes", "still usable").source, "notes");
 });

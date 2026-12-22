@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+### Added
+
+- `pi_ctx_get`, a tenth tool that reads back the full stored text of a source (all chunks in order, or one `chunk_index` at a time) within `maxOutputBytes`. It closes the loop that compaction left open: a compacted result could previously only point at `pi_ctx_search` snippets.
+- `npm run typecheck` (`tsc --noEmit`) over `src/`, `extensions/`, `tests/`, and `types/`, run in CI on every platform. TypeScript, `@types/node`, and `typebox` are dev dependencies only; the package still has zero runtime dependencies and no build step.
+- `maxCaptureBytes` (default 8 MiB): a sandboxed run keeps at most that many bytes of stdout and of stderr in memory. The process keeps running and its result notes how many bytes were not captured, so a runaway command can no longer grow the Pi process without bound.
+- `maxFetchBytes` (default 5 MiB): `pi_ctx_fetch_and_index` streams response bodies and fails a page that exceeds the limit, by `Content-Length` before reading or the moment the stream crosses it.
+- `retentionDays` (default 30, `0` keeps everything): indexed content, session events and cached pages older than that are deleted when a session starts, at most once every six hours. Interrupted cache writes (`*.tmp` files older than a day) are removed as well. `pi_ctx_stats` reports `storeBytes` and `retentionDays`, and the `dataDir` check of `pi_ctx_doctor` shows the store size on disk.
+- Schema version 2 with indexes for the source, session and retention queries and a `meta` table, applied by a versioned migration ladder: a store created by 0.2.x upgrades in place without losing rows.
+
+### Removed
+
+- Automatic npm publishing from the release workflow. It depended on an `NPM_TOKEN` secret and skipped silently without it; publishing is now an explicit manual step (`npm publish --access public`), and the workflow only creates the GitHub release.
+
+### Changed
+
+- Compacted JSON results now end with `Retrieve all: pi_ctx_get({ source: "..." })` instead of a `pi_ctx_search` lookup.
+- The system-prompt routing block names `pi_ctx_get`.
+- A block longer than the chunk limit (a JSON array on one line, a long log) is split into pieces of at most 2000 characters, cut at a separator where possible and never inside a surrogate pair. `pi_ctx_get` can therefore page any source; such results now produce more, smaller chunks.
+- Every numeric `config.json` key has an allowed range, and a value outside it (or not an integer where one is required) falls back to that key's default instead of being used as written.
+
 ## [0.2.1] - 2026-12-22
 
 ### Fixed
@@ -65,7 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration through `<data dir>/config.json` and the `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED`, `PI_CONTEXT_MODE_DEBUG`, and `PI_CODING_AGENT_DIR` environment variables.
 - Test suite, live check script, installation guide, CI test matrix, and release workflow.
 
-[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.3.0
 [0.2.1]: https://github.com/zademy/pi-context-mode/releases/tag/v0.2.1
 [0.2.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.2.0
 [0.1.2]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.2

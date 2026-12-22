@@ -106,7 +106,7 @@ ask the model to call `pi_ctx_doctor`.
 
 ## 4. Verify a normal session still works
 
-- The extension adds nine `pi_ctx_*` tools and the `/pi-ctx-doctor` and
+- The extension adds ten `pi_ctx_*` tools and the `/pi-ctx-doctor` and
   `/pi-ctx-stats` commands; it never registers built-in names such as `bash`
   or `read`.
 - Your other extensions in `settings.json` are untouched. `tool_result` and
@@ -147,6 +147,15 @@ bash scripts/live-check.sh
 3. No `mcp.json` cleanup is needed for this extension: it never added an
    entry. If an old `open-context-mode` entry exists, remove it by hand as in
    step 1.
+
+## For maintainers
+
+The `Release` workflow creates the GitHub release once `Tests` passes on
+`main`. Publishing to npm is manual: run `npm publish --access public` from
+the released commit (see the *Releases* section of
+[CONTRIBUTING.adoc](https://github.com/zademy/pi-context-mode/blob/main/CONTRIBUTING.adoc)).
+If `pi install` keeps serving an old version, the latest version has not
+been published yet; check with `npm view @zademy/pi-context-mode version`.
 
 To disable the extension temporarily without uninstalling, set
 `PI_CONTEXT_MODE_DISABLED=1` in the environment that starts Pi, or set

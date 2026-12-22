@@ -38,6 +38,14 @@ export interface RunCodeOptions {
   timeoutMs: number;
   signal?: AbortSignal;
   env?: NodeJS.ProcessEnv;
+  /** Most stdout (and, separately, stderr) bytes kept in memory; default 8 MiB. */
+  maxCaptureBytes?: number;
+}
+
+export interface RunCodeCapture {
+  limitBytes: number;
+  stdoutDroppedBytes: number;
+  stderrDroppedBytes: number;
 }
 
 export interface RunCodeResult {
@@ -45,6 +53,7 @@ export interface RunCodeResult {
   stderr: string;
   exitCode: number;
   timedOut: boolean;
+  capture: RunCodeCapture;
 }
 
 const RUNTIME_COMMAND: Record<Language, string> = {
@@ -75,6 +84,61 @@ const SCRIPT_FILENAME: Record<Language, string> = {
   csharp: "script.cs",
 };
 
+const DEFAULT_MAX_CAPTURE_BYTES = 8_388_608;
+
+/**
+ * Keeps at most `limitBytes` of a stream in memory. The process keeps
+ * running: whatever arrives past the limit is counted, not stored, so a
+ * runaway command cannot grow the Pi process without bound.
+ */
+class BoundedCapture {
+  private readonly limitBytes: number;
+  private text = "";
+  private bytes = 0;
+  droppedBytes = 0;
+
+  // A plain field, not a TypeScript parameter property: Node's type stripping
+  // does not support them.
+  constructor(limitBytes: number) {
+    this.limitBytes = limitBytes;
+  }
+
+  push(chunk: string): void {
+    const chunkBytes = Buffer.byteLength(chunk, "utf8");
+    if (this.bytes >= this.limitBytes) {
+      this.droppedBytes += chunkBytes;
+      return;
+    }
+    const room = this.limitBytes - this.bytes;
+    if (chunkBytes <= room) {
+      this.text += chunk;
+      this.bytes += chunkBytes;
+      return;
+    }
+    // Keep the longest prefix that fits, never splitting a code point.
+    let keptChars = 0;
+    let keptBytes = 0;
+    for (const char of chunk) {
+      const size = Buffer.byteLength(char, "utf8");
+      if (keptBytes + size > room) {
+        break;
+      }
+      keptBytes += size;
+      keptChars += char.length;
+    }
+    this.text += chunk.slice(0, keptChars);
+    this.bytes += keptBytes;
+    this.droppedBytes += chunkBytes - keptBytes;
+  }
+
+  toString(): string {
+    return this.text;
+  }
+}
+
+function captureLimit(value: number | undefined): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : DEFAULT_MAX_CAPTURE_BYTES;
+}
 const SECRET_ENV_KEY = /(KEY|TOKEN|SECRET|PASSWORD)/i;
 // Node can colorize console.log when FORCE_COLOR is set (npm sets it for
 // lifecycle scripts in a TTY); sandbox output must stay plain text.
@@ -120,8 +184,16 @@ export async function runCode(opts: RunCodeOptions): Promise<RunCodeResult> {
 
     const deadline = timeoutMs > 0 ? Date.now() + timeoutMs : 0;
     const steps = commandSteps(language, scriptPath, scriptDir);
-    let stdout = "";
-    let stderr = "";
+    // One cap per stream for the whole run: the compile and run steps of one
+    // call (Rust) share it.
+    const limitBytes = captureLimit(opts.maxCaptureBytes);
+    const stdout = new BoundedCapture(limitBytes);
+    const stderr = new BoundedCapture(limitBytes);
+    const captureOf = (): RunCodeCapture => ({
+      limitBytes,
+      stdoutDroppedBytes: stdout.droppedBytes,
+      stderrDroppedBytes: stderr.droppedBytes,
+    });
     for (const step of steps) {
       const remaining = deadline === 0 ? 0 : Math.max(1, deadline - Date.now());
       const result = await runProcess(step.command, step.args, {
@@ -129,21 +201,24 @@ export async function runCode(opts: RunCodeOptions): Promise<RunCodeResult> {
         env: childEnv,
         timeoutMs: remaining,
         signal,
+        stdout,
+        stderr,
       });
-      stdout += result.stdout;
-      stderr += result.stderr;
       const timedOut = result.timedOut || result.aborted;
       const exitCode = result.aborted ? -1 : result.exitCode;
       if (timedOut || exitCode !== 0 || step === steps[steps.length - 1]) {
         return {
-          stdout,
-          stderr,
+          stdout: stdout.toString(),
+          stderr: stderr.toString(),
           exitCode,
           timedOut: result.timedOut,
+          capture: captureOf(),
         };
       }
     }
-    return { stdout, stderr, exitCode: 0, timedOut: false };
+    // Unreachable (the last step always returns above); kept so every path
+    // returns a complete result.
+    return { stdout: stdout.toString(), stderr: stderr.toString(), exitCode: 0, timedOut: false, capture: captureOf() };
   } finally {
     await rm(scriptDir, { recursive: true, force: true });
   }
@@ -178,8 +253,6 @@ function commandSteps(language: Language, scriptPath: string, scriptDir: string)
 }
 
 interface ProcessResult {
-  stdout: string;
-  stderr: string;
   exitCode: number;
   timedOut: boolean;
   aborted: boolean;
@@ -188,17 +261,22 @@ interface ProcessResult {
 function runProcess(
   command: string,
   args: string[],
-  options: { cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; signal?: AbortSignal },
+  options: {
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+    timeoutMs: number;
+    signal?: AbortSignal;
+    stdout: BoundedCapture;
+    stderr: BoundedCapture;
+  },
 ): Promise<ProcessResult> {
   if (options.signal?.aborted) {
-    return Promise.resolve({ stdout: "", stderr: "", exitCode: -1, timedOut: false, aborted: true });
+    return Promise.resolve({ exitCode: -1, timedOut: false, aborted: true });
   }
   return new Promise((resolve, reject) => {
     let settled = false;
     let timedOut = false;
     let aborted = false;
-    let stdout = "";
-    let stderr = "";
     let timer: NodeJS.Timeout | undefined;
 
     const child = spawn(command, args, {
@@ -267,10 +345,10 @@ function runProcess(
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
-      stdout += chunk;
+      options.stdout.push(chunk);
     });
     child.stderr.on("data", (chunk: string) => {
-      stderr += chunk;
+      options.stderr.push(chunk);
     });
 
     child.on("error", (err) => {
@@ -283,8 +361,6 @@ function runProcess(
 
     child.on("close", (code, exitSignal) => {
       finish({
-        stdout,
-        stderr,
         exitCode: code ?? (exitSignal ? -1 : 0),
         timedOut,
         aborted,

@@ -280,6 +280,61 @@ test(
   },
 );
 
+test("runCode caps captured stdout and reports the dropped bytes", async (t) => {
+  const cwd = await tempDir(t);
+  const result = await runCode({
+    language: "javascript",
+    code: 'process.stdout.write("x".repeat(300000))',
+    cwd,
+    timeoutMs: 5000,
+    maxCaptureBytes: 65536,
+  });
+  assert.equal(result.exitCode, 0, "the process keeps running past the cap and reports its real exit code");
+  assert.equal(result.timedOut, false);
+  assert.equal(result.stdout, "x".repeat(65536));
+  assert.deepEqual(result.capture, { limitBytes: 65536, stdoutDroppedBytes: 300000 - 65536, stderrDroppedBytes: 0 });
+});
+
+test("runCode caps stdout and stderr independently", async (t) => {
+  const cwd = await tempDir(t);
+  const code = 'process.stdout.write("o".repeat(100000)); process.stderr.write("e".repeat(100000));';
+  const result = await runCode({ language: "javascript", code, cwd, timeoutMs: 5000, maxCaptureBytes: 65536 });
+  assert.equal(result.exitCode, 0);
+  assert.equal(result.stdout, "o".repeat(65536));
+  assert.equal(result.stderr, "e".repeat(65536));
+  assert.equal(result.capture.stdoutDroppedBytes, 34464);
+  assert.equal(result.capture.stderrDroppedBytes, 34464);
+});
+
+test("runCode cuts the capture cap on a UTF-8 boundary", async (t) => {
+  const cwd = await tempDir(t);
+  // "é" is two bytes in UTF-8: an odd cap cannot be filled exactly.
+  const result = await runCode({
+    language: "javascript",
+    code: 'process.stdout.write("é".repeat(50000))',
+    cwd,
+    timeoutMs: 5000,
+    maxCaptureBytes: 65535,
+  });
+  assert.equal(result.exitCode, 0);
+  assert.ok(result.stdout.isWellFormed(), "captured text must not end in a broken character");
+  const captured = Buffer.byteLength(result.stdout, "utf8");
+  assert.ok(captured === 65534, `captured ${captured} bytes`);
+  assert.equal(result.capture.stdoutDroppedBytes, 100000 - captured);
+});
+
+test("runCode captures output under the cap whole and reports the 8 MiB default limit", async (t) => {
+  const cwd = await tempDir(t);
+  const result = await runCode({
+    language: "javascript",
+    code: 'process.stdout.write("y".repeat(60000))',
+    cwd,
+    timeoutMs: 5000,
+  });
+  assert.equal(result.stdout, "y".repeat(60000));
+  assert.deepEqual(result.capture, { limitBytes: 8388608, stdoutDroppedBytes: 0, stderrDroppedBytes: 0 });
+});
+
 test("runCode rejects an unknown language mentioning SUPPORTED_LANGUAGES", async (t) => {
   const cwd = await tempDir(t);
   await assert.rejects(

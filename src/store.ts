@@ -16,6 +16,18 @@ export interface IndexResult {
   bytes: number;
 }
 
+export interface ReadChunk {
+  chunkIndex: number;
+  text: string;
+}
+
+export interface ReadResult {
+  source: string;
+  chunks: ReadChunk[];
+  totalChunks: number;
+  bytes: number;
+}
+
 export interface SearchOptions {
   source?: string;
   mode?: "and" | "or";
@@ -36,6 +48,11 @@ interface ContentRow {
   chunk_index: number;
   text: string;
   rank: number;
+}
+
+interface ContentReadRow {
+  chunk_index: number;
+  text: string;
 }
 
 export class ContentStore {
@@ -71,6 +88,42 @@ export class ContentStore {
       }
     });
     return { source, chunks: chunks.length, bytes };
+  }
+
+  /**
+   * Read the full stored text of a source. With `chunkIndex` only that chunk
+   * is returned, but `totalChunks` always reports the source's full count so
+   * the caller can page through it. Read-only; no transaction needed.
+   */
+  read(source: string, chunkIndex?: number): ReadResult {
+    const projectId = this.findProjectId();
+    if (projectId === null) {
+      return { source, chunks: [], totalChunks: 0, bytes: 0 };
+    }
+    const totalRow = this.db
+      .prepare("SELECT count(*) AS n FROM content WHERE project_id = ? AND source = ?")
+      .get(projectId, source) as { n: number } | undefined;
+    const totalChunks = Number(totalRow?.n ?? 0);
+    let rows: ContentReadRow[];
+    if (chunkIndex !== undefined) {
+      rows = this.db
+        .prepare(
+          "SELECT chunk_index AS chunk_index, text AS text FROM content WHERE project_id = ? AND source = ? AND chunk_index = ?",
+        )
+        .all(projectId, source, chunkIndex) as ContentReadRow[];
+    } else {
+      rows = this.db
+        .prepare(
+          "SELECT chunk_index AS chunk_index, text AS text FROM content WHERE project_id = ? AND source = ? ORDER BY chunk_index ASC",
+        )
+        .all(projectId, source) as ContentReadRow[];
+    }
+    const chunks = rows.map((row) => ({
+      chunkIndex: Number(row.chunk_index),
+      text: String(row.text),
+    }));
+    const bytes = chunks.reduce((sum, chunk) => sum + Buffer.byteLength(chunk.text, "utf8"), 0);
+    return { source, chunks, totalChunks, bytes };
   }
 
   searchContent(queries: string[], opts: SearchOptions = {}): SearchHit[] {

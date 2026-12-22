@@ -6,8 +6,8 @@ Security updates are applied to the latest release on `main`.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.2.x   | :white_check_mark: |
-| < 0.2.0 | :x:                |
+| 0.3.x   | :white_check_mark: |
+| < 0.3.0 | :x:                |
 
 ## Reporting a Vulnerability
 
@@ -30,7 +30,7 @@ We aim to acknowledge reports within **48 hours** and provide an initial assessm
 
 ### Local data at rest
 
-The extension stores indexed content, cached pages, session events, and optional configuration under `<agent dir>/pi-context-mode/` (default `~/.pi/agent/pi-context-mode/`, or the path set by `PI_CONTEXT_MODE_DIR`). This can include prompts, shell commands, file paths, tool errors, and fetched page content. Protect the directory with operating system permissions and delete it with `pi_ctx_purge` or by removing the directory when it is no longer needed.
+The extension stores indexed content, cached pages, session events, and optional configuration under `<agent dir>/pi-context-mode/` (default `~/.pi/agent/pi-context-mode/`, or the path set by `PI_CONTEXT_MODE_DIR`). This can include prompts, shell commands, file paths, tool errors, and fetched page content. Protect the directory with operating system permissions and delete it with `pi_ctx_purge` or by removing the directory when it is no longer needed. Indexed content, session events and cached pages older than `retentionDays` (default 30 days; `0` disables the cleanup) are deleted automatically when a session starts.
 
 ### Sandbox execution
 

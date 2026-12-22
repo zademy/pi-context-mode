@@ -1,8 +1,8 @@
 {
   "name": "@zademy/pi-context-mode",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "type": "module",
-  "description": "Native Pi extension that keeps large outputs out of context: 9 pi_ctx_* tools, JSON compaction, SQLite session memory, and native hooks.",
+  "description": "Native Pi extension that keeps large outputs out of context: 10 pi_ctx_* tools, JSON compaction, SQLite session memory, and native hooks.",
   "license": "MIT",
   "author": "Zademy",
   "keywords": [
@@ -36,9 +36,15 @@
   },
   "scripts": {
     "test": "node --import ./tests/support/host-stub.mjs --test",
+    "typecheck": "tsc --noEmit",
     "prepublishOnly": "npm test"
   },
   "publishConfig": {
     "access": "public"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "typebox": "^1.4.11",
+    "typescript": "^7.1.2"
   }
 }

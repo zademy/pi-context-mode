@@ -32,6 +32,13 @@ jobs:
         with:
           node-version: ${{ matrix.node }}
 
-      # No npm dependencies: the project runs directly on Node.js 22.19+.
+      # Dev-only toolchain (typescript, @types/node, typebox). The tests
+      # themselves still need none of it; only the typecheck does.
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Run tests
         run: npm test

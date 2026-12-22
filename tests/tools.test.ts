@@ -13,6 +13,8 @@ import { runExecute, runExecuteFile } from "../src/tools/execute.ts";
 import { runBatch } from "../src/tools/batch.ts";
 import { runFetch, runIndex, runSearch } from "../src/tools/index.ts";
 import { runDoctor, runPurge, runStats } from "../src/tools/admin.ts";
+import { runGet } from "../src/tools/get.ts";
+import { compactText } from "../src/compress.ts";
 import { TOOL_DESCRIPTIONS, TOOL_GUIDELINES, TOOL_NAMES, TOOL_SNIPPETS } from "../src/tools/meta.ts";
 
 async function waitForFile(path: string): Promise<void> {
@@ -65,13 +67,14 @@ async function makeEnv(t: TestContext, overrides: Partial<Config> = {}): Promise
   };
 }
 
-test("TOOL_NAMES lists the nine pi_ctx_* tools and meta covers each", () => {
+test("TOOL_NAMES lists the ten pi_ctx_* tools and meta covers each", () => {
   assert.deepEqual([...TOOL_NAMES], [
     "pi_ctx_execute",
     "pi_ctx_execute_file",
     "pi_ctx_batch_execute",
     "pi_ctx_index",
     "pi_ctx_search",
+    "pi_ctx_get",
     "pi_ctx_fetch_and_index",
     "pi_ctx_stats",
     "pi_ctx_doctor",
@@ -245,7 +248,7 @@ test("runBatch rejects a denied command before running anything and mentions the
 
 test("runBatch without commands is an error mentioning commands", async (t) => {
   const env = await makeEnv(t);
-  const result = await runBatch({}, env);
+  const result = await runBatch({} as { commands: never[] }, env);
   assert.equal(result.isError, true);
   assert.match(result.text, /commands/);
 });
@@ -285,7 +288,7 @@ test("runIndex then runSearch accepts queries as a string or an array", async (t
 
 test("runSearch needs queries and never throws on missing args", async (t) => {
   const env = await makeEnv(t);
-  const missing = await runSearch({}, env);
+  const missing = await runSearch({} as { queries: never[] }, env);
   assert.equal(missing.isError, true);
   assert.match(missing.text, /queries/);
 
@@ -355,6 +358,177 @@ test("runSearch merges content and events, honours session current and timeline 
   const content = timeline.text.indexOf("[content] notes");
   assert.ok(newer !== -1 && older !== -1 && content !== -1, timeline.text);
   assert.ok(newer < older && older < content, `timeline order wrong:\n${timeline.text}`);
+});
+
+test("runGet returns the full stored text of a source with a marker per chunk", async (t) => {
+  const env = await makeEnv(t);
+  await runIndex({ source: "notes", content: "## Alpha\nfulltextword first section.\n\n## Beta\nsecond section." }, env);
+  const result = await runGet({ source: "notes" }, env);
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /^source "notes" — 2 chunks \(\d+ bytes\)/);
+  assert.match(result.text, /\[chunk 0 of 2\]\n## Alpha\nfulltextword first section\./);
+  assert.match(result.text, /\[chunk 1 of 2\]\n## Beta\nsecond section\./);
+});
+
+test("runGet with chunk_index returns only that chunk and names its position", async (t) => {
+  const env = await makeEnv(t);
+  await runIndex(
+    { source: "notes", content: "## Alpha\nfirstword.\n\n## Beta\nsecondword.\n\n## Gamma\nthirdword." },
+    env,
+  );
+  const result = await runGet({ source: "notes", chunk_index: 1 }, env);
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /^source "notes" — chunk 1 of 3 \(\d+ bytes\)\n/);
+  assert.ok(result.text.includes("secondword"));
+  assert.equal(result.text.includes("firstword"), false);
+  assert.equal(result.text.includes("thirdword"), false);
+});
+
+test("runGet requires a non-empty source and a non-negative integer chunk_index", async (t) => {
+  const env = await makeEnv(t);
+  const noSource = await runGet({} as { source: string }, env);
+  assert.equal(noSource.isError, true);
+  assert.match(noSource.text, /^pi_ctx_get: /);
+  assert.match(noSource.text, /source/);
+
+  const blank = await runGet({ source: "   " }, env);
+  assert.equal(blank.isError, true);
+  assert.match(blank.text, /source/);
+
+  const negative = await runGet({ source: "notes", chunk_index: -1 }, env);
+  assert.equal(negative.isError, true);
+  assert.match(negative.text, /chunk_index/);
+
+  const fractional = await runGet({ source: "notes", chunk_index: 1.5 }, env);
+  assert.equal(fractional.isError, true);
+  assert.match(fractional.text, /chunk_index/);
+});
+
+test("runGet reports an unknown source and an out-of-range chunk_index", async (t) => {
+  const env = await makeEnv(t);
+  await runIndex({ source: "notes", content: "## Alpha\nfirst.\n\n## Beta\nsecond." }, env);
+
+  const unknown = await runGet({ source: "nope" }, env);
+  assert.equal(unknown.isError, true);
+  assert.match(unknown.text, /^pi_ctx_get: /);
+  assert.match(unknown.text, /nope/);
+  assert.match(unknown.text, /pi_ctx_search/);
+
+  const outOfRange = await runGet({ source: "notes", chunk_index: 5 }, env);
+  assert.equal(outOfRange.isError, true);
+  assert.match(outOfRange.text, /chunk_index 5/);
+  assert.match(outOfRange.text, /0\.\.1/);
+});
+
+test("runGet truncates oversized output to maxOutputBytes and explains how to page", async (t) => {
+  const env = await makeEnv(t, { maxOutputBytes: 300 });
+  const section = (i: number) => `## Section ${i}\n${`pad${i} `.repeat(30)}`;
+  await runIndex({ source: "big", content: [section(0), section(1), section(2)].join("\n\n") }, env);
+
+  const result = await runGet({ source: "big" }, env);
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /…\[truncated \d+ bytes\]/);
+  assert.match(result.text, /read it in parts with pi_ctx_get\(\{ source: "big", chunk_index: N \}\), N = 0\.\.2/);
+  assert.ok(Buffer.byteLength(result.text, "utf8") < 1200, result.text);
+
+  const first = await runGet({ source: "big", chunk_index: 0 }, env);
+  assert.equal(first.isError, undefined, first.text);
+  assert.equal(first.text.includes("truncated"), false, first.text);
+});
+
+test("runGet says so when a single chunk is larger than maxOutputBytes", async (t) => {
+  const env = await makeEnv(t, { maxOutputBytes: 300 });
+  await runIndex({ source: "one", content: `${"x".repeat(50)} `.repeat(20) }, env);
+  const result = await runGet({ source: "one" }, env);
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /…\[truncated \d+ bytes\]/);
+  assert.match(result.text, /raise maxOutputBytes in config\.json/);
+});
+
+test("runGet returns the raw JSON that compaction replaced, closing the compact-then-retrieve loop", async (t) => {
+  const env = await makeEnv(t);
+  const raw = JSON.stringify(
+    Array.from({ length: 80 }, (_, i) => ({ id: i, token: `loop${i}needle`, pad: "p".repeat(120) })),
+  );
+  const compacted = compactText(raw, {
+    thresholdBytes: 8192,
+    store: env.store as ContentStore,
+    source: "res:bash:1",
+  });
+  assert.equal(compacted.compacted, true);
+  assert.match(compacted.text, /Retrieve all: pi_ctx_get\(\{ source: "res:bash:1" \}\)/);
+  assert.equal(compacted.text.includes("loop39needle"), false, "the preview must not carry the whole array");
+
+  const got = await runGet({ source: "res:bash:1" }, env);
+  assert.equal(got.isError, undefined, got.text);
+  // The raw string is stored verbatim: JSON.stringify output is compact (no space after the colon).
+  assert.ok(got.text.includes('"id":0'), got.text.slice(0, 200));
+  assert.ok(got.text.includes("loop39needle"));
+});
+
+test("pi_ctx_get pages a one-line JSON result chunk by chunk", async (t) => {
+  const env = await makeEnv(t);
+  const raw = JSON.stringify(
+    Array.from({ length: 600 }, (_, i) => ({ id: i, token: `page${i}needle`, pad: "p".repeat(140) })),
+  );
+  await runIndex({ source: "res:bash:1", content: raw }, env);
+
+  // A one-line JSON has no headings or blank lines: without hard-splitting it
+  // would be a single 100 KB chunk that pi_ctx_get could only truncate.
+  const stored = (env.store as ContentStore).read("res:bash:1", 3);
+  assert.ok(stored.totalChunks > 50, `expected many chunks, got ${stored.totalChunks}`);
+  assert.equal(stored.chunks.length, 1);
+  assert.ok(stored.chunks[0].text.length <= 2000);
+
+  const all = await runGet({ source: "res:bash:1" }, env);
+  assert.equal(all.isError, undefined, all.text);
+  assert.match(all.text, /…\[truncated \d+ bytes\]/);
+  assert.match(all.text, /read it in parts with pi_ctx_get/);
+
+  const page = await runGet({ source: "res:bash:1", chunk_index: 3 }, env);
+  assert.equal(page.isError, undefined, page.text);
+  assert.equal(page.text.includes("truncated"), false, page.text);
+  assert.match(page.text, /^source "res:bash:1" — chunk 3 of \d+/);
+});
+
+test("runExecute notes when the output exceeded the capture limit", async (t) => {
+  const env = await makeEnv(t, { maxCaptureBytes: 65536 });
+  const result = await runExecute(
+    { language: "javascript", code: 'process.stdout.write("c".repeat(300000))' },
+    env,
+  );
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /…\[truncated \d+ bytes\]/);
+  assert.match(
+    result.text,
+    /\n…\[output exceeded the capture limit of 65536 bytes: 234464 bytes not captured\]$/,
+  );
+  // The indexed source stops at the cap: the model must not expect the whole output there.
+  assert.match(result.text, /Captured output indexed as source "out:javascript:\d+"/);
+  assert.equal(result.text.includes("Full output indexed"), false, result.text);
+});
+
+test("runGet on a single chunk that still exceeds maxOutputBytes points at maxOutputBytes", async (t) => {
+  const env = await makeEnv(t, { maxOutputBytes: 1024 });
+  await runIndex(
+    {
+      source: "big",
+      content: ["## A\n" + "a".repeat(1700), "## B\n" + "b".repeat(1700), "## C\n" + "c".repeat(1700)].join("\n\n"),
+    },
+    env,
+  );
+  const page = await runGet({ source: "big", chunk_index: 0 }, env);
+  assert.equal(page.isError, undefined, page.text);
+  assert.match(page.text, /…\[truncated \d+ bytes\]/);
+  assert.match(page.text, /raise maxOutputBytes in config\.json/);
+  assert.equal(page.text.includes("read it in parts"), false, `paging cannot help here: ${page.text}`);
+});
+
+test("runBatch notes when a command's output exceeded the capture limit", async (t) => {
+  const env = await makeEnv(t, { maxCaptureBytes: 65536 });
+  const result = await runBatch({ commands: [`node -e 'process.stdout.write("b".repeat(300000))'`] }, env);
+  assert.equal(result.isError, undefined, result.text);
+  assert.match(result.text, /…\[output exceeded the capture limit of 65536 bytes: 234464 bytes not captured\]/);
 });
 
 test("runFetch previews and indexes fetched markdown under a URL source", async (t) => {
@@ -428,6 +602,24 @@ test("runFetch accepts requests with sources and reports fetch failures as error
   }
 });
 
+test("runFetch reports a body over maxFetchBytes as a failed request", async (t) => {
+  const env = await makeEnv(t, { maxFetchBytes: 65536 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(`<p>${"w".repeat(200000)}</p>`, {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    })) as typeof fetch;
+  try {
+    const result = await runFetch({ url: "https://example.test/huge" }, env);
+    assert.equal(result.isError, true);
+    assert.match(result.text, /^pi_ctx_fetch_and_index: /);
+    assert.match(result.text, /exceeds maxFetchBytes/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("runStats reports chunks, events, sessions and dataDir", async (t) => {
   const env = await makeEnv(t);
   await runIndex({ source: "notes", content: "## A\nalpha stats content" }, env);
@@ -438,6 +630,8 @@ test("runStats reports chunks, events, sessions and dataDir", async (t) => {
   assert.match(result.text, /sources: 1/);
   assert.match(result.text, /events: 1/);
   assert.match(result.text, /sessions: 1/);
+  assert.match(result.text, /^storeBytes: [1-9]\d*$/m, "stats must report the store size on disk");
+  assert.match(result.text, /^retentionDays: 30$/m);
   assert.ok(result.text.includes(env.config.dataDir), result.text);
 });
 
@@ -533,6 +727,7 @@ test("store-backed runners report missing node:sqlite when the store is null", a
     ["pi_ctx_purge", await runPurge({ scope: "all", confirm: true }, nullEnv)],
     ["pi_ctx_batch_execute", await runBatch({ commands: ["echo hi"] }, nullEnv)],
     ["pi_ctx_fetch_and_index", await runFetch({ url: "https://example.test/x" }, nullEnv)],
+    ["pi_ctx_get", await runGet({ source: "s" }, nullEnv)],
   ];
   for (const [name, result] of results) {
     assert.equal(result.isError, true, `${name} should error`);
@@ -550,13 +745,14 @@ test("every runner survives an empty argument object and never throws", async (t
   const runners: Array<[string, () => Promise<ToolResult>]> = [
     ["pi_ctx_execute", () => runExecute({}, env)],
     ["pi_ctx_execute_file", () => runExecuteFile({} as { path: string }, env)],
-    ["pi_ctx_batch_execute", () => runBatch({}, env)],
+    ["pi_ctx_batch_execute", () => runBatch({} as { commands: never[] }, env)],
     ["pi_ctx_index", () => runIndex({} as { content: string }, env)],
     ["pi_ctx_search", () => runSearch({} as { queries: string }, env)],
     ["pi_ctx_fetch_and_index", () => runFetch({}, env)],
     ["pi_ctx_stats", () => runStats(env)],
     ["pi_ctx_doctor", () => runDoctor(env)],
     ["pi_ctx_purge", () => runPurge({} as { scope: "all" }, env)],
+    ["pi_ctx_get", () => runGet({} as { source: string }, env)],
   ];
   for (const [name, run] of runners) {
     const result = await run();

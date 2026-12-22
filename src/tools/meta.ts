@@ -4,6 +4,7 @@ export const TOOL_NAMES = [
   "pi_ctx_batch_execute",
   "pi_ctx_index",
   "pi_ctx_search",
+  "pi_ctx_get",
   "pi_ctx_fetch_and_index",
   "pi_ctx_stats",
   "pi_ctx_doctor",
@@ -24,6 +25,8 @@ export const TOOL_DESCRIPTIONS: Record<ToolName, string> = {
     "Reusing a source appends chunks and duplicates content; use a fresh source to replace or separate it.",
   pi_ctx_search:
     "Search indexed content and captured session events together; supports batched queries and timeline sort.",
+  pi_ctx_get:
+    "Read back the full stored text of an indexed source, whole or one chunk at a time; the retrieval path for compacted results.",
   pi_ctx_fetch_and_index:
     "Fetch pages, convert HTML to markdown, cache by URL with a TTL, index the full text and preview a short excerpt.",
   pi_ctx_stats: "Report store size, chunk/source counts, captured events, sessions and the data directory.",
@@ -37,6 +40,7 @@ export const TOOL_SNIPPETS: Record<ToolName, string> = {
   pi_ctx_batch_execute: "Run labelled shell commands concurrently, index outputs, search them",
   pi_ctx_index: "Index markdown/text into the FTS5 store",
   pi_ctx_search: "Search indexed content and session events together",
+  pi_ctx_get: "Read the full stored content of a source, one chunk at a time or all at once",
   pi_ctx_fetch_and_index: "Fetch pages as markdown, index full text, preview briefly",
   pi_ctx_stats: "Report store chunks, sources, events and sessions",
   pi_ctx_doctor: "Check node:sqlite, runtimes, data dir and mcp.json",
@@ -55,6 +59,9 @@ export const TOOL_GUIDELINES: Record<ToolName, string[]> = {
   ],
   pi_ctx_index: ["Use pi_ctx_index to make long text or markdown searchable with pi_ctx_search later."],
   pi_ctx_search: ["Use pi_ctx_search first for memory recall: indexed content and session events in one call."],
+  pi_ctx_get: [
+    "Use pi_ctx_get with the source name to read back content that was compacted or indexed, instead of re-running the original tool.",
+  ],
   pi_ctx_fetch_and_index: [
     "Use pi_ctx_fetch_and_index instead of curl or wget; it previews and indexes instead of dumping page bytes.",
   ],
