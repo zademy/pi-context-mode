@@ -6,9 +6,9 @@
 # D2's own GIF exporter refuses this diagram: at 60 frames per second the
 # animation exceeds its encoder's cumulative-pixel limit. So D2 renders the
 # boards to video, with the icon streams and transitions intact, and ffmpeg
-# turns that into a looping GIF. Fifteen frames per second reads as smooth
-# motion; the design is flat, so a 64-colour palette costs nothing visually
-# and keeps the file small.
+# turns that into a looping GIF. Twelve frames per second is enough for the
+# slow fades and moving icons here; the design is flat, so a 48-colour palette
+# costs nothing visually and keeps the file small.
 #
 # Exit status: 0 when both files were written, 2 when a tool is missing.
 set -euo pipefail
@@ -17,10 +17,11 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCE="$REPO_DIR/docs/images/pi-context-mode-flow.d2"
 GIF="$REPO_DIR/docs/images/pi-context-mode-flow.gif"
 PNG="$REPO_DIR/docs/images/pi-context-mode-flow.png"
-FPS="${FLOW_FPS:-15}"
+FPS="${FLOW_FPS:-12}"
 WIDTH="${FLOW_WIDTH:-960}"
-COLORS="${FLOW_COLORS:-64}"
-SPEED="${FLOW_SPEED:-1.7}" # playback speed-up; 1 keeps the pace D2 renders at
+COLORS="${FLOW_COLORS:-48}"
+# 1 is the pace D2 renders at (about 5 s per board); 1.5 plays faster, 0.8 slower.
+SPEED="${FLOW_SPEED:-1}"
 
 for tool in d2 ffmpeg; do
   if ! command -v "$tool" >/dev/null 2>&1; then
