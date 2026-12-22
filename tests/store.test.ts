@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openDb, type Db } from "../src/db.ts";
+import { SCHEMA_VERSION, openDb, type Db } from "../src/db.ts";
 import { ContentStore } from "../src/store.ts";
 
 async function openTestDb(t: { after: (fn: () => void) => void }): Promise<Db> {
@@ -51,6 +51,17 @@ test("openDb opens a WAL database with the content, events and FTS schema", asyn
   assert.equal(journal.journal_mode, "wal");
   const timeout = db.prepare("PRAGMA busy_timeout").get() as { timeout: number };
   assert.equal(Number(timeout.timeout), 3000);
+  for (const name of [
+    "content_project_source_ix",
+    "content_created_at_ix",
+    "events_project_session_ix",
+    "events_ts_ix",
+  ]) {
+    assert.ok(namesOfType(db, "index").includes(name), `missing index ${name}`);
+  }
+  assert.ok(tables.includes("meta"), "missing table meta");
+  const version = db.prepare("PRAGMA user_version").get() as { user_version: number };
+  assert.equal(Number(version.user_version), SCHEMA_VERSION);
 });
 
 test("ping returns false after close instead of throwing", async (t) => {

@@ -21,9 +21,12 @@ interface SqliteModule {
   DatabaseSync: new (path: string) => SqliteDatabase;
 }
 
-export const SCHEMA_VERSION = 1;
+export interface Migration {
+  version: number;
+  sql: string;
+}
 
-const SCHEMA_SQL = `
+const SCHEMA_V1 = `
 CREATE TABLE IF NOT EXISTS projects (
   id INTEGER PRIMARY KEY,
   dir TEXT UNIQUE
@@ -82,6 +85,45 @@ CREATE TRIGGER IF NOT EXISTS events_ad AFTER DELETE ON events BEGIN
 END;
 `;
 
+// v2: the indexes behind the source, session and retention queries, and a
+// key/value table for housekeeping state (the prune throttle).
+const MIGRATION_V2 = `
+CREATE INDEX IF NOT EXISTS content_project_source_ix ON content(project_id, source, chunk_index);
+CREATE INDEX IF NOT EXISTS content_created_at_ix ON content(created_at);
+CREATE INDEX IF NOT EXISTS events_project_session_ix ON events(project_id, session_id, kind, ts);
+CREATE INDEX IF NOT EXISTS events_ts_ix ON events(ts);
+
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT
+);
+`;
+
+/**
+ * Applied in order. A step runs once per database and then bumps
+ * `PRAGMA user_version`, so a file created by any older release upgrades in
+ * place. Every step must be safe to run twice (IF NOT EXISTS): a second
+ * process may read the version just before another one commits its migration.
+ * Append new steps; never edit a released one.
+ */
+export const MIGRATIONS: readonly Migration[] = [
+  { version: 1, sql: SCHEMA_V1 },
+  { version: 2, sql: MIGRATION_V2 },
+];
+
+export const SCHEMA_VERSION: number = MIGRATIONS[MIGRATIONS.length - 1].version;
+
+export function readMeta(db: Db, key: string): string | null {
+  const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(key) as { value: string | null } | undefined;
+  return row ? row.value : null;
+}
+
+export function writeMeta(db: Db, key: string, value: string): void {
+  db.prepare(
+    "INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+  ).run(key, value);
+}
+
 export async function openDb(path: string): Promise<Db | null> {
   let sqlite: SqliteModule;
   try {
@@ -132,8 +174,15 @@ function migrate(db: Db): void {
   }
   db.exec("BEGIN IMMEDIATE");
   try {
-    db.exec(SCHEMA_SQL);
-    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    // Read again under the write lock: another process may have migrated in between.
+    const current = readSchemaVersion(db);
+    for (const step of MIGRATIONS) {
+      if (step.version <= current) {
+        continue;
+      }
+      db.exec(step.sql);
+      db.exec(`PRAGMA user_version = ${step.version}`);
+    }
     db.exec("COMMIT");
   } catch (error) {
     rollbackQuietly(db);
