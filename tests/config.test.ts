@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadConfig } from "../src/config.ts";
+import { loadConfig, DEFAULT_CONFIG, NUMERIC_LIMITS } from "../src/config.ts";
 
 function makeTempDir(t: { after: (fn: () => void) => void }): string {
   const dir = mkdtempSync(join(tmpdir(), "pi-ctx-config-"));
@@ -69,7 +69,63 @@ test("defaults match the plan", (t) => {
   assert.equal(config.maxOutputBytes, 30000);
   assert.equal(config.fetchTtlHours, 24);
   assert.equal(config.sandboxTimeoutMs, 30000);
+  assert.equal(config.maxCaptureBytes, 8388608);
+  assert.equal(config.maxFetchBytes, 5242880);
+  assert.equal(config.retentionDays, 30);
   assert.deepEqual(config.routing, { curl: true, wget: true, largeRead: true, shellFetch: true });
+});
+
+test("every default satisfies its own numeric limit", () => {
+  for (const [key, limit] of Object.entries(NUMERIC_LIMITS)) {
+    const value = (DEFAULT_CONFIG as Record<string, unknown>)[key];
+    assert.equal(typeof value, "number", `${key} has no numeric default`);
+    const number = value as number;
+    assert.ok(Number.isFinite(number) && number >= limit.min && number <= limit.max, `${key} default ${number} is outside ${limit.min}..${limit.max}`);
+    assert.ok(!limit.integer || Number.isInteger(number), `${key} default ${number} must be an integer`);
+  }
+});
+
+test("numeric keys fall back to their default when out of range or not a number", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "pi-context-mode");
+  writeConfigFile(
+    dataDir,
+    JSON.stringify({
+      maxOutputBytes: 0,
+      compressThresholdBytes: -5,
+      fetchTtlHours: "24",
+      sandboxTimeoutMs: null,
+      retentionDays: 5000,
+      maxCaptureBytes: 1024,
+      maxFetchBytes: 300.5,
+      indexThresholdBytes: 4096,
+    }),
+  );
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+
+  assert.equal(config.maxOutputBytes, DEFAULT_CONFIG.maxOutputBytes, "maxOutputBytes: 0 must not disable truncation");
+  assert.equal(config.compressThresholdBytes, DEFAULT_CONFIG.compressThresholdBytes);
+  assert.equal(config.fetchTtlHours, DEFAULT_CONFIG.fetchTtlHours);
+  assert.equal(config.sandboxTimeoutMs, DEFAULT_CONFIG.sandboxTimeoutMs);
+  assert.equal(config.retentionDays, DEFAULT_CONFIG.retentionDays);
+  assert.equal(config.maxCaptureBytes, DEFAULT_CONFIG.maxCaptureBytes);
+  assert.equal(config.maxFetchBytes, DEFAULT_CONFIG.maxFetchBytes);
+  // A valid value next to invalid ones is kept: the fallback is per key.
+  assert.equal(config.indexThresholdBytes, 4096);
+});
+
+test("integer keys reject fractions while fractional keys keep them", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "pi-context-mode");
+  writeConfigFile(
+    dataDir,
+    JSON.stringify({ maxOutputBytes: 30000.5, fetchTtlHours: 0.5, retentionDays: 1.5, maxCaptureBytes: 1048576 }),
+  );
+  const config = loadConfig({ PI_CODING_AGENT_DIR: agentDir });
+  assert.equal(config.maxOutputBytes, DEFAULT_CONFIG.maxOutputBytes);
+  assert.equal(config.fetchTtlHours, 0.5);
+  assert.equal(config.retentionDays, 1.5);
+  assert.equal(config.maxCaptureBytes, 1048576);
 });
 
 test("missing config file returns defaults without creating anything", (t) => {
