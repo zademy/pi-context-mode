@@ -300,16 +300,12 @@ test("runCode rejects an unknown language mentioning SUPPORTED_LANGUAGES", async
 
 test("runCode reports a missing runtime with the available languages", async (t) => {
   const cwd = await tempDir(t);
-  const missing = SUPPORTED_LANGUAGES.find((language) => runtimes[language] === null);
-  if (!missing) {
-    t.skip("all languages have a runtime installed");
-    return;
-  }
+  const missing = "ruby";
   await assert.rejects(
-    runCode({ language: missing, code: "print(1)", cwd, timeoutMs: 5000 }),
+    runCode({ language: missing, code: "print(1)", cwd, timeoutMs: 5000, env: { PATH: "" } }),
     (err: unknown) => {
       assert.ok(err instanceof Error);
-      assert.match(err.message, new RegExp(`runtime for ${missing} not installed; available:`));
+      assert.match(err.message, new RegExp(`runtime for ${missing} not installed; available: none`));
       return true;
     },
   );
