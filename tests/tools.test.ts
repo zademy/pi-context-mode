@@ -466,6 +466,31 @@ test("runGet returns the raw JSON that compaction replaced, closing the compact-
   assert.ok(got.text.includes("loop39needle"));
 });
 
+test("pi_ctx_get pages a one-line JSON result chunk by chunk", async (t) => {
+  const env = await makeEnv(t);
+  const raw = JSON.stringify(
+    Array.from({ length: 600 }, (_, i) => ({ id: i, token: `page${i}needle`, pad: "p".repeat(140) })),
+  );
+  await runIndex({ source: "res:bash:1", content: raw }, env);
+
+  // A one-line JSON has no headings or blank lines: without hard-splitting it
+  // would be a single 100 KB chunk that pi_ctx_get could only truncate.
+  const stored = (env.store as ContentStore).read("res:bash:1", 3);
+  assert.ok(stored.totalChunks > 50, `expected many chunks, got ${stored.totalChunks}`);
+  assert.equal(stored.chunks.length, 1);
+  assert.ok(stored.chunks[0].text.length <= 2000);
+
+  const all = await runGet({ source: "res:bash:1" }, env);
+  assert.equal(all.isError, undefined, all.text);
+  assert.match(all.text, /…\[truncated \d+ bytes\]/);
+  assert.match(all.text, /read it in parts with pi_ctx_get/);
+
+  const page = await runGet({ source: "res:bash:1", chunk_index: 3 }, env);
+  assert.equal(page.isError, undefined, page.text);
+  assert.equal(page.text.includes("truncated"), false, page.text);
+  assert.match(page.text, /^source "res:bash:1" — chunk 3 of \d+/);
+});
+
 test("runFetch previews and indexes fetched markdown under a URL source", async (t) => {
   const env = await makeEnv(t);
   const originalFetch = globalThis.fetch;

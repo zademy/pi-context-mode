@@ -113,7 +113,14 @@ test("JSON at or below the threshold is left untouched and never indexed", async
 
   const above = compactText(raw, { thresholdBytes: exact - 1, store, source: SOURCE });
   assert.equal(above.compacted, true);
-  assert.equal(store.stats().chunks, 1);
+  // A JSON one-liner is hard-split so every stored chunk can be paged through.
+  const stored = store.read(SOURCE);
+  assert.ok(stored.totalChunks >= 1);
+  assert.ok(
+    stored.chunks.every((chunk) => chunk.text.length <= 2000),
+    `oversized chunk: ${Math.max(...stored.chunks.map((chunk) => chunk.text.length))} chars`,
+  );
+  assert.equal(stored.chunks.map((chunk) => chunk.text).join(""), raw);
 });
 
 test("invalid JSON, plain text and primitive JSON pass through untouched", async (t) => {
