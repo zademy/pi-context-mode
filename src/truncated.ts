@@ -15,9 +15,6 @@ import type { ContentStore } from "./store.ts";
 const HEAD_BYTES = 800;
 const TAIL_BYTES = 1500;
 const BINARY_PROBE_BYTES = 8192;
-const NOTE_WINDOW_CHARS = 2048;
-// Pi's note is bracketed: "[Showing … Full output: <path>]".
-const FULL_OUTPUT_NOTE = /Full output: (.+?)[ \t]*\]?[ \t]*$/m;
 
 export type OversizedOutcome =
   | { status: "stored"; text: string; bytes: number; chunks: number; cappedBytes: number }
@@ -34,16 +31,24 @@ export interface OversizedOptions {
   shownBytes?: number;
 }
 
-/** Where Pi saved the complete output of a truncated result, or null. */
-export function fullOutputPathOf(details: unknown, shownText: string): string | null {
-  if (typeof details === "object" && details !== null) {
-    const path = (details as { fullOutputPath?: unknown }).fullOutputPath;
-    if (typeof path === "string" && path.trim() !== "") {
-      return path;
-    }
+/**
+ * Where Pi saved the complete output of a truncated result, or null.
+ *
+ * Only `details` is trusted: Pi's own tool code writes it. The text a tool
+ * shows is tool output, and a command could print Pi's "Full output: <path>"
+ * note itself to make the extension read and index an arbitrary file. So a
+ * path counts only together with a truncation the host reported.
+ */
+export function fullOutputPathOf(details: unknown): string | null {
+  if (typeof details !== "object" || details === null) {
+    return null;
   }
-  const match = FULL_OUTPUT_NOTE.exec(shownText.slice(-NOTE_WINDOW_CHARS));
-  return match === null ? null : match[1];
+  const record = details as { truncation?: { truncated?: unknown }; fullOutputPath?: unknown };
+  const path = record.fullOutputPath;
+  if (typeof path !== "string" || path.trim() === "") {
+    return null;
+  }
+  return record.truncation?.truncated === true ? path : null;
 }
 
 export async function storeOversizedOutput(opts: OversizedOptions): Promise<OversizedOutcome> {

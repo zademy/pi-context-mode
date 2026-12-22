@@ -319,8 +319,7 @@ async function storePiTruncatedOutput(
   if (!content.every((block) => block && block.type === "text" && typeof block.text === "string")) {
     return null;
   }
-  const shown = content.map((block) => block.text ?? "").join("\n");
-  const path = fullOutputPathOf(result.details, shown);
+  const path = fullOutputPathOf(result.details);
   if (path === null) {
     return null;
   }

@@ -23,16 +23,16 @@
 - A result with non-text blocks (an image) or from a `pi_ctx_*` tool is left untouched.
 - The shown tail may end mid-line (Pi's `lastLinePartial`): the summary still shows a real start and end.
 - An unreadable or vanished temp file: Pi's own output stays, one `WARN`, no throw.
-- A path with spaces in the `Full output:` note fallback is recognised.
+- A note printed by a command (`Full output: /etc/hosts`) is not a trigger: only the host's `details` is trusted.
 
 ---
 
 ### Task 1: Trigger and storage module
 
 **Files:** Create `src/truncated.ts`; Test `tests/truncated.test.ts`.
-**Interfaces:** `fullOutputPathOf(details: unknown, shownText: string): string | null`; `storeOversizedOutput(opts: { path: string; store: ContentStore; source: string; maxCaptureBytes: number; shownBytes?: number }): Promise<OversizedOutcome>` where `OversizedOutcome = { status: "stored"; text: string; bytes: number; chunks: number; cappedBytes: number } | { status: "skipped"; reason: "missing" | "binary" | "empty"; error?: string }`.
+**Interfaces:** `fullOutputPathOf(details: unknown): string | null`; `storeOversizedOutput(opts: { path: string; store: ContentStore; source: string; maxCaptureBytes: number; shownBytes?: number }): Promise<OversizedOutcome>` where `OversizedOutcome = { status: "stored"; text: string; bytes: number; chunks: number; cappedBytes: number } | { status: "skipped"; reason: "missing" | "binary" | "empty"; error?: string }`.
 
-- [ ] Tests: trigger from details, from the note (path with spaces), none, `fullOutputError` only; a 120 KB text file stored (summary shape, size line, start/end previews, retrieve line, under 3.5 KB, > 50 chunks, first/last markers searchable); a 147 KB JSON one-liner (every chunk ≤ 2000 chars); a file over `maxCaptureBytes` with multibyte text (captured ≤ cap, well-formed, summary says "first 64.0 KB"); binary → skipped, nothing indexed; missing → skipped with the error message, nothing indexed; empty → skipped.
+- [ ] Tests: trigger only from the host's `details` (`truncation.truncated === true` plus `fullOutputPath`); none; `fullOutputError` only; a note printed by a command is not a trigger; a 120 KB text file stored (summary shape, size line, start/end previews, retrieve line, under 3.5 KB, > 50 chunks, first/last markers searchable); a 147 KB JSON one-liner (every chunk ≤ 2000 chars); a file over `maxCaptureBytes` with multibyte text (captured ≤ cap, well-formed, summary says "first 64.0 KB"); binary → skipped, nothing indexed; missing → skipped with the error message, nothing indexed; empty → skipped.
 - [ ] Run → FAIL. Implement. Suite + typecheck → PASS. Commit `feat(truncated): store outputs Pi truncated and summarize them`.
 
 ### Task 2: Hook wiring

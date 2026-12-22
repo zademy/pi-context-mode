@@ -29,9 +29,12 @@ and show a short summary instead. This is normal operation, not a failure.
 
 ## Decisions (implementer's calls)
 
-- **Trigger:** `details.fullOutputPath` (a non-empty string) on a result whose
-  content is text blocks only; fallback: the `Full output: <path>` note in the
-  last 2 KB of the shown text. `details.fullOutputError` alone is not a trigger.
+- **Trigger:** the host's `details` only: `details.truncation.truncated === true`
+  together with a non-empty `details.fullOutputPath`, on a result whose
+  content is text blocks only. The `Full output: <path>` note in the shown text
+  is deliberately ignored: it is tool output, and a command could print it to
+  make the extension read and index an arbitrary file. `details.fullOutputError`
+  alone is not a trigger.
 - **Read:** bounded by `maxCaptureBytes` (8 MiB): a larger file is read as a
   prefix and the summary says so. Decoding never leaves a broken character.
 - **Skip:** empty files and binary content (a NUL byte in the first 8 KB). The
@@ -59,8 +62,8 @@ and show a short summary instead. This is normal operation, not a failure.
 
 - **Parse the shown tail instead of the saved file** — rejected: the start of
   the output is already gone.
-- **Rely on the note only** — kept as fallback; the typed `details` field is
-  the contract Pi maintains for programmatic use.
+- **Rely on the note only** — rejected during review: the note is tool output
+  and can be forged; only the host's `details` is trusted.
 - **Lower Pi's own limit** — not ours to change.
 
 ## Release
