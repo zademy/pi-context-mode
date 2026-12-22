@@ -7,6 +7,7 @@ import { openDb, type Db } from "../src/db.ts";
 import { debugStderr, failSafe } from "../src/failsafe.ts";
 import { routingText } from "../src/prompt.ts";
 import { pruneStore } from "../src/retention.ts";
+import { fullOutputPathOf, storeOversizedOutput } from "../src/truncated.ts";
 import { evaluateToolCall } from "../src/routing.ts";
 import { Logger, pruneLogs } from "../src/logger.ts";
 import { SessionLog } from "../src/session.ts";
@@ -31,6 +32,8 @@ interface ToolCallEventLike {
 interface ToolResultEventLike extends ToolCallEventLike {
   content?: ToolResultBlock[];
   isError?: boolean;
+  /** Pi's per-tool details, e.g. `{ truncation, fullOutputPath }` for a truncated `bash` result. */
+  details?: unknown;
 }
 
 interface MessageEndEventLike {
@@ -197,11 +200,18 @@ export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime
   });
 
   pi.on("tool_result", async (event) => {
-    return failSafe("tool_result", () => {
+    return failSafe("tool_result", async () => {
       const result = event as unknown as ToolResultEventLike;
       recordToolResultFacts(env, result);
       if (result.toolName.startsWith("pi_ctx_")) {
         return undefined;
+      }
+      const source = sourceForTool(result.toolName);
+      // An output Pi itself cut to its last 50 KB is not JSON any more: store
+      // the complete file Pi saved and show the model a summary instead.
+      const stored = await storePiTruncatedOutput(runtime, result, source);
+      if (stored !== null) {
+        return stored;
       }
       const compacted = compactToolResultContent(result.content ?? [], {
         thresholdBytes: env.config.compressThresholdBytes,
@@ -289,6 +299,68 @@ export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime
       return undefined;
     });
   });
+}
+
+/**
+ * Replaces a result Pi truncated with a summary of the complete output, which
+ * is indexed first. Returns null whenever the result is left as it was.
+ */
+const SAVED_OUTPUT_TOOLS = new Set(["bash", "powershell"]);
+
+async function storePiTruncatedOutput(
+  runtime: PiRuntime,
+  result: ToolResultEventLike,
+  source: string,
+): Promise<{ content: ToolResultEvent["content"] } | null> {
+  const store = runtime.env.store;
+  const content = result.content ?? [];
+  if (!store || content.length === 0) {
+    return null;
+  }
+  // Only Pi's own shell tools report a saved full output. Any other tool
+  // naming a path in its details (an MCP server, another extension) is ignored.
+  if (!SAVED_OUTPUT_TOOLS.has(result.toolName)) {
+    return null;
+  }
+  // Only a plain text result is rewritten; images and other blocks stay.
+  if (!content.every((block) => block && block.type === "text" && typeof block.text === "string")) {
+    return null;
+  }
+  const path = fullOutputPathOf(result.details);
+  if (path === null) {
+    return null;
+  }
+  const outcome = await storeOversizedOutput({
+    path,
+    store,
+    source,
+    toolName: result.toolName,
+    maxCaptureBytes: runtime.env.config.maxCaptureBytes,
+    shownBytes: shownBytesOf(result.details),
+  });
+  if (outcome.status === "skipped") {
+    if (outcome.reason === "missing") {
+      runtime.logger.warn("truncated", `the full output could not be read: ${outcome.error ?? "unknown error"}`);
+    } else {
+      runtime.logger.info("truncated", `the full output was not stored (${outcome.reason})`, { path });
+    }
+    return null;
+  }
+  const fields: Record<string, string | number> = { bytes: outcome.bytes, chunks: outcome.chunks };
+  if (outcome.cappedBytes > 0) {
+    fields.captured = outcome.cappedBytes;
+  }
+  runtime.logger.info("truncated", `${result.toolName} output stored as source ${source}`, fields);
+  return { content: [{ type: "text", text: outcome.text }] };
+}
+
+function shownBytesOf(details: unknown): number | undefined {
+  if (typeof details !== "object" || details === null) {
+    return undefined;
+  }
+  const truncation = (details as { truncation?: { outputBytes?: unknown } }).truncation;
+  const bytes = truncation?.outputBytes;
+  return typeof bytes === "number" && Number.isFinite(bytes) && bytes > 0 ? bytes : undefined;
 }
 
 function recordCompaction(env: ToolEnv, prefix: string, event: unknown): void {

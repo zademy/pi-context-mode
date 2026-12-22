@@ -8,7 +8,8 @@ export interface TextChunk {
 const HEADING_PATTERN = /^#{1,6} /;
 const FENCE_OPEN_PATTERN = /^ {0,3}(`{3,}|~{3,})/;
 // Cuts prefer the last of these in the second half of a window, so a JSON
-// one-liner is cut between elements and a log at the end of a line.
+// one-liner is cut between elements. A line end always wins over the others,
+// so a log or a listing is paged line by line.
 const SPLIT_SEPARATORS = [",", "}", "]", ")", ";", " ", "\t", "\n"];
 
 export function chunkText(text: string, maxChars: number = DEFAULT_CHUNK_CHARS): TextChunk[] {
@@ -49,14 +50,18 @@ function preferredCut(text: string, start: number, end: number, limit: number): 
   // Search inside the window only. A backward search from `end` over the whole
   // prefix finds nothing in separator-free text and makes the split quadratic.
   const window = text.slice(lowest, end);
+  let lineEnd = -1;
   let separatorAt = -1;
   for (const separator of SPLIT_SEPARATORS) {
     const at = window.lastIndexOf(separator);
-    if (at > separatorAt) {
+    if (separator === "\n") {
+      lineEnd = at;
+    } else if (at > separatorAt) {
       separatorAt = at;
     }
   }
-  let cut = separatorAt === -1 ? end : lowest + separatorAt + 1;
+  const chosen = lineEnd !== -1 ? lineEnd : separatorAt;
+  let cut = chosen === -1 ? end : lowest + chosen + 1;
   if (isHighSurrogate(text.charCodeAt(cut - 1))) {
     cut -= 1;
   }
