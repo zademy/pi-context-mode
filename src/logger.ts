@@ -26,7 +26,7 @@ const MAX_STACK_LINES = 6;
 const DAY_MS = 86_400_000;
 const LEVEL_RANK: Record<LogLevel, number> = { error: 0, warn: 1, info: 2 };
 const DAY_FILE = new RegExp(`^${LOG_FILE_PREFIX}\\d{4}-\\d{2}-\\d{2}\\.log$`);
-const ERROR_LINE = new RegExp(`^\\S+  ERROR  `);
+const ISSUE_LINE = new RegExp(`^\\S+  (ERROR|WARN)  `);
 
 /**
  * Appends diagnostic lines to one file per local day under `logDir`.
@@ -103,10 +103,10 @@ export class Logger {
     return join(this.logDir, logFileName(this.now()));
   }
 
-  /** ERROR lines in today's file, or null when the file does not exist. */
-  countTodayErrors(): number | null {
+  /** ERROR and WARN lines in today's file, or null when the file does not exist. */
+  countTodayIssues(): number | null {
     try {
-      return countErrorsIn(this.todayFile());
+      return countIssuesIn(this.todayFile());
     } catch {
       return null;
     }
@@ -178,8 +178,8 @@ export function logFileName(date: Date): string {
   return `${LOG_FILE_PREFIX}${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.log`;
 }
 
-/** ERROR lines in a log file, or null when it does not exist. */
-export function countErrorsIn(file: string): number | null {
+/** ERROR and WARN lines in a log file, or null when it does not exist. */
+export function countIssuesIn(file: string): number | null {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -191,11 +191,16 @@ export function countErrorsIn(file: string): number | null {
   }
   let count = 0;
   for (const line of text.split("\n")) {
-    if (ERROR_LINE.test(line)) {
+    if (ISSUE_LINE.test(line)) {
       count += 1;
     }
   }
   return count;
+}
+
+/** ERROR and WARN lines in today's file under `logDir`; null when there is none. */
+export function issuesTodayIn(logDir: string): number | null {
+  return countIssuesIn(join(logDir, logFileName(new Date())));
 }
 
 /**

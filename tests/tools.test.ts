@@ -670,7 +670,7 @@ test("runDoctor returns one check per line for a healthy store", async (t) => {
   const result = await runDoctor(env);
   assert.equal(result.isError, undefined, result.text);
   const lines = result.text.split("\n");
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 5);
   for (const line of lines) {
     assert.match(line, /^\[(pass|warn|fail)\] /);
   }
@@ -703,7 +703,7 @@ test("runDoctor defaults mcpConfigPath from PI_CODING_AGENT_DIR and detects runt
     delete withoutOverrides.runtimes;
     const result = await runDoctor(withoutOverrides);
     assert.equal(result.isError, undefined, result.text);
-    assert.equal(result.text.split("\n").length, 4);
+    assert.equal(result.text.split("\n").length, 5);
     assert.match(result.text, /\[warn\] mcp\.json:.*open-context-mode/);
     assert.match(result.text, /\[(pass|warn)\] runtimes:/);
     assert.equal(readFileSync(join(agentDir, "mcp.json"), "utf8"), mcpBody);

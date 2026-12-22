@@ -8,7 +8,7 @@ import { join } from "node:path";
 import {
   LOG_FILE_PREFIX,
   Logger,
-  countErrorsIn,
+  countIssuesIn,
   logFileName,
   pruneLogs,
 } from "../src/logger.ts";
@@ -181,16 +181,17 @@ test("logFileName uses the local date", () => {
   assert.equal(logFileName(new Date(2026, 0, 5, 23, 59)), `${LOG_FILE_PREFIX}2026-01-05.log`);
 });
 
-test("countTodayErrors counts ERROR lines of today's file and is null without a file", async (t) => {
+test("countTodayIssues counts ERROR and WARN lines of today's file and is null without a file", async (t) => {
   const logDir = makeDir(t);
   const logger = new Logger({ logDir, now: EVENING });
-  assert.equal(logger.countTodayErrors(), null);
+  assert.equal(logger.countTodayIssues(), null);
   logger.error("a", new Error("one"));
-  logger.warn("b", "not an error");
-  logger.error("c", new Error("two"));
+  logger.warn("b", "a warning counts as a problem too");
+  logger.info("c", "not a problem");
+  logger.error("d", new Error("two"));
   await logger.flush();
-  assert.equal(logger.countTodayErrors(), 2);
-  assert.equal(countErrorsIn(join(logDir, "missing.log")), null);
+  assert.equal(logger.countTodayIssues(), 3);
+  assert.equal(countIssuesIn(join(logDir, "missing.log")), null);
 });
 
 test("pruneLogs deletes day files older than retentionDays and keeps the rest", async (t) => {

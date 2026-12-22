@@ -3,14 +3,14 @@ import { test } from "node:test";
 import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { readFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
 import { MIGRATIONS } from "../src/db.ts";
-import { logFileName } from "../src/logger.ts";
+import { LOG_FILE_PREFIX, logFileName } from "../src/logger.ts";
 import type { SessionLog } from "../src/session.ts";
 import type { ContentStore } from "../src/store.ts";
 import { routingText } from "../src/prompt.ts";
@@ -864,4 +864,51 @@ test("a schema migration and a prune that deleted rows are logged", async (t) =>
   const text = await readDayLog(dirs);
   assert.match(text, /^\S+  INFO   \[s-mig\]  store: migrated schema from v1 to v2$/m, text);
   assert.match(text, /^\S+  INFO   \[s-mig\]  retention: pruned old rows and cache files content=1 events=0 cache=0$/m, text);
+});
+
+test("session start removes day logs older than logRetentionDays and keeps the rest", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-log-prune-");
+  const logDir = join(dirs.dataDir, "logs");
+  mkdirSync(logDir, { recursive: true });
+  const stale = join(logDir, `${LOG_FILE_PREFIX}2026-12-01.log`);
+  const recent = join(logDir, `${LOG_FILE_PREFIX}2026-12-19.log`);
+  const other = join(logDir, "notes.txt");
+  for (const file of [stale, recent, other]) {
+    writeFileSync(file, "line\n", "utf8");
+  }
+  const past = new Date(Date.now() - 20 * 86_400_000);
+  utimesSync(stale, past, past);
+  utimesSync(other, past, past);
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s-logprune" });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const files = (await readdir(logDir)).filter((name) => name !== logFileName(new Date())).sort();
+  assert.deepEqual(files, ["notes.txt", `${LOG_FILE_PREFIX}2026-12-19.log`]);
+});
+
+test("pi_ctx_doctor reports the logs folder and today's issue count", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-doctor-", "s-doc");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+  const clean = resultText(await pi.tools.get("pi_ctx_doctor")!.execute("call", {}));
+  assert.match(clean, /\[pass\] logs: \S+ \(0 problems today\)/, clean);
+
+  const failed = await pi.tools.get("pi_ctx_execute")!.execute("call", { language: "cobol", code: "x" });
+  assert.equal(failed.isError, true);
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+  await pi.emit("session_start", { type: "session_start", reason: "new" });
+  const after = resultText(await pi.tools.get("pi_ctx_doctor")!.execute("call", {}));
+  assert.match(after, /\[warn\] logs: \S+ \(1 problem today\); open the day's file to see them/, after);
+  assert.equal(after.split("\n").length, 5, after);
+
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
 });

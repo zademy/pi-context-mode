@@ -53,6 +53,37 @@ test("formatBytes uses binary units with one decimal", () => {
   assert.equal(formatBytes(5 * 1024 * 1024 * 1024), "5.0 GB");
 });
 
+test("the logs check names the folder and warns when today's log holds errors", (t) => {
+  const dir = makeTempDir(t);
+  const logDir = join(dir, "logs");
+  const base = {
+    config: makeConfig(dir),
+    db: HEALTHY_DB,
+    runtimes: RUNNABLE_RUNTIMES,
+    mcpConfigPath: join(dir, "mcp.json"),
+    dataDirWritable: true,
+  };
+  const checkOf = (logs: { dir: string; issuesToday: number | null } | undefined) =>
+    runDoctor({ ...base, logs }).find((c) => c.name === "logs");
+
+  const none = checkOf({ dir: logDir, issuesToday: null });
+  assert.ok(none);
+  assert.equal(none.status, "pass");
+  assert.equal(none.message, `${logDir} (no log file for today)`);
+
+  const clean = checkOf({ dir: logDir, issuesToday: 0 });
+  assert.ok(clean);
+  assert.equal(clean.status, "pass");
+  assert.equal(clean.message, `${logDir} (0 problems today)`);
+
+  const errors = checkOf({ dir: logDir, issuesToday: 3 });
+  assert.ok(errors);
+  assert.equal(errors.status, "warn");
+  assert.equal(errors.message, `${logDir} (3 problems today); open the day's file to see them`);
+
+  assert.equal(checkOf(undefined), undefined, "no logs context, no check");
+});
+
 test("missing db yields a fail check about node:sqlite", (t) => {
   const dir = makeTempDir(t);
   const checks = runDoctor({

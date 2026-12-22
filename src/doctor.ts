@@ -17,6 +17,8 @@ export interface DoctorContext {
   storeBytes?: number;
   /** Why the store could not be opened, when `db` is null for that reason. */
   storeError?: string | null;
+  /** The day log: its folder and how many ERROR/WARN lines today's file holds. */
+  logs?: { dir: string; issuesToday: number | null };
 }
 
 const MCP_SERVER_KEY = "open-context-mode";
@@ -27,7 +29,16 @@ const MCP_SERVER_KEY = "open-context-mode";
  * for the user to remove by hand.
  */
 export function runDoctor(ctx: DoctorContext): Check[] {
-  return [sqliteCheck(ctx.db, ctx.storeError), dataDirCheck(ctx), runtimesCheck(ctx.runtimes), mcpConfigCheck(ctx.mcpConfigPath)];
+  const checks = [
+    sqliteCheck(ctx.db, ctx.storeError),
+    dataDirCheck(ctx),
+    runtimesCheck(ctx.runtimes),
+    mcpConfigCheck(ctx.mcpConfigPath),
+  ];
+  if (ctx.logs) {
+    checks.push(logsCheck(ctx.logs));
+  }
+  return checks;
 }
 
 /** Binary units with one decimal: `1536` → `1.5 KB`, `1234567` → `1.2 MB`. */
@@ -86,6 +97,17 @@ function dataDirCheck(ctx: DoctorContext): Check {
   const size =
     typeof ctx.storeBytes === "number" && ctx.storeBytes > 0 ? ` (store: ${formatBytes(ctx.storeBytes)} on disk)` : "";
   return { name: "dataDir", status: "pass", message: `${ctx.config.dataDir} is writable${size}` };
+}
+
+function logsCheck(logs: NonNullable<DoctorContext["logs"]>): Check {
+  if (logs.issuesToday === null) {
+    return { name: "logs", status: "pass", message: `${logs.dir} (no log file for today)` };
+  }
+  const count = logs.issuesToday;
+  const problems = `${count} problem${count === 1 ? "" : "s"} today`;
+  return count === 0
+    ? { name: "logs", status: "pass", message: `${logs.dir} (${problems})` }
+    : { name: "logs", status: "warn", message: `${logs.dir} (${problems}); open the day's file to see them` };
 }
 
 function runtimesCheck(runtimes: Record<string, string | null>): Check {

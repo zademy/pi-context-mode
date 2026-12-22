@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { detectRuntimes } from "../sandbox.ts";
 import { formatChecks, runDoctor as runDoctorChecks } from "../doctor.ts";
 import { storeBytes } from "../retention.ts";
+import { issuesTodayIn } from "../logger.ts";
 import type { ToolEnv, ToolResult } from "../types.ts";
 import { errorMessage, MISSING_STORE_MESSAGE, toolError } from "./execute.ts";
 
@@ -42,6 +43,7 @@ export async function runStats(env: ToolEnv): Promise<ToolResult> {
 
 export async function runDoctor(env: ToolEnv): Promise<ToolResult> {
   try {
+    const logDir = join(env.config.dataDir, "logs");
     const checks = runDoctorChecks({
       config: env.config,
       db: env.db ?? null,
@@ -50,6 +52,7 @@ export async function runDoctor(env: ToolEnv): Promise<ToolResult> {
       dataDirWritable: isDirWritable(env.config.dataDir),
       storeBytes: storeBytes(env.config.dataDir),
       storeError: env.storeError ?? null,
+      logs: { dir: logDir, issuesToday: issuesTodayIn(logDir) },
     });
     return { text: formatChecks(checks) };
   } catch (err) {
