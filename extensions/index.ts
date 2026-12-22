@@ -1,8 +1,9 @@
 import { homedir } from "node:os";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { loadConfig } from "../src/config.ts";
-import { failSafe } from "../src/failsafe.ts";
+import { failSafe, setFailSafeReporter } from "../src/failsafe.ts";
 import { runDoctor, runPurge, runStats } from "../src/tools/admin.ts";
 import { runBatch } from "../src/tools/batch.ts";
 import { runExecute, runExecuteFile } from "../src/tools/execute.ts";
@@ -50,6 +51,14 @@ export default function piContextMode(pi: ExtensionAPI): void {
   const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
   const runtime = new PiRuntime(config, { projectDir: process.cwd(), agentDir });
 
+  // Every fail-safe failure goes to the day log; PI_CONTEXT_MODE_DEBUG=1 keeps
+  // mirroring it to stderr.
+  setFailSafeReporter((label, err) => runtime.logger.error(label, err));
+  runtime.logger.info("load", `pi-context-mode ${readVersion()} loaded`, {
+    dataDir: config.dataDir,
+    node: process.version,
+  });
+
   for (const name of TOOL_NAMES) {
     pi.registerTool({
       name,
@@ -91,6 +100,11 @@ async function executeTool(
   const result = await failSafe(`tool ${name}`, () => RUNNERS[name](params ?? {}, runtime, signal));
   const value: ToolResult = result ?? { text: `${name}: internal error`, isError: true };
   const isError = value.isError === true;
+  // A catch inside failSafe is already logged as an error by the reporter; a
+  // tool that reports a failure of its own is worth a warning.
+  if (result !== undefined && isError) {
+    runtime.logger.warn(`tool ${name}`, value.text);
+  }
   return {
     content: [{ type: "text", text: value.text }],
     details: { ok: !isError },
@@ -116,4 +130,15 @@ async function notifyCommandResult(
 function toolLabel(name: ToolName): string {
   const short = name.slice("pi_ctx_".length).replace(/_/g, " ");
   return `${short.charAt(0).toUpperCase()}${short.slice(1)}`;
+}
+
+/** Version of the running package, read next to the entry file; `unknown` when unreadable. */
+function readVersion(): string {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+    const version = (parsed as { version?: unknown }).version;
+    return typeof version === "string" && version !== "" ? version : "unknown";
+  } catch {
+    return "unknown";
+  }
 }

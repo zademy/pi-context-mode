@@ -15,6 +15,8 @@ export interface DoctorContext {
   dataDirWritable: boolean;
   /** Bytes the store occupies on disk, when the caller measured it. */
   storeBytes?: number;
+  /** Why the store could not be opened, when `db` is null for that reason. */
+  storeError?: string | null;
 }
 
 const MCP_SERVER_KEY = "open-context-mode";
@@ -25,7 +27,7 @@ const MCP_SERVER_KEY = "open-context-mode";
  * for the user to remove by hand.
  */
 export function runDoctor(ctx: DoctorContext): Check[] {
-  return [sqliteCheck(ctx.db), dataDirCheck(ctx), runtimesCheck(ctx.runtimes), mcpConfigCheck(ctx.mcpConfigPath)];
+  return [sqliteCheck(ctx.db, ctx.storeError), dataDirCheck(ctx), runtimesCheck(ctx.runtimes), mcpConfigCheck(ctx.mcpConfigPath)];
 }
 
 /** Binary units with one decimal: `1536` → `1.5 KB`, `1234567` → `1.2 MB`. */
@@ -47,8 +49,15 @@ export function formatChecks(checks: Check[]): string {
   return checks.map((check) => `[${check.status}] ${check.name}: ${check.message}`).join("\n");
 }
 
-function sqliteCheck(db: DoctorContext["db"]): Check {
+function sqliteCheck(db: DoctorContext["db"], storeError: string | null | undefined): Check {
   if (db === null) {
+    if (typeof storeError === "string" && storeError !== "") {
+      return {
+        name: "node:sqlite",
+        status: "fail",
+        message: `the store could not be opened: ${storeError} (see the logs folder)`,
+      };
+    }
     return {
       name: "node:sqlite",
       status: "fail",

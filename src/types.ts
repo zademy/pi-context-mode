@@ -30,4 +30,6 @@ export interface ToolEnv {
   runtimes?: Record<string, string | null>;
   /** Defaults to `<agent dir>/mcp.json` when absent; `runDoctor` only reads it. */
   mcpConfigPath?: string;
+  /** Why the store could not be opened, when `db` is null for that reason. */
+  storeError?: string | null;
 }

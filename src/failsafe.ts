@@ -1,3 +1,13 @@
+let reporter: ((label: string, err: unknown) => void) | null = null;
+
+/**
+ * Install a process-wide sink for every fail-safe failure (the extension's
+ * day log). Pass null to remove it.
+ */
+export function setFailSafeReporter(next: ((label: string, err: unknown) => void) | null): void {
+  reporter = next;
+}
+
 export async function failSafe<T>(
   label: string,
   fn: () => Promise<T> | T,
@@ -12,6 +22,14 @@ export async function failSafe<T>(
 }
 
 function reportError(label: string, err: unknown, onError?: (label: string, err: unknown) => void): void {
+  // Each sink is isolated: one that fails must not stop the others.
+  if (reporter !== null) {
+    try {
+      reporter(label, err);
+    } catch {
+      // A broken reporter must never break a turn.
+    }
+  }
   try {
     if (onError) {
       onError(label, err);

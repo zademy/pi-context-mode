@@ -49,6 +49,7 @@ export async function runDoctor(env: ToolEnv): Promise<ToolResult> {
       mcpConfigPath: env.mcpConfigPath ?? defaultMcpConfigPath(),
       dataDirWritable: isDirWritable(env.config.dataDir),
       storeBytes: storeBytes(env.config.dataDir),
+      storeError: env.storeError ?? null,
     });
     return { text: formatChecks(checks) };
   } catch (err) {

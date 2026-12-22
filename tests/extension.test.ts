@@ -4,10 +4,13 @@ import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { DEFAULT_CONFIG, type Config } from "../src/config.ts";
+import { MIGRATIONS } from "../src/db.ts";
+import { logFileName } from "../src/logger.ts";
 import type { SessionLog } from "../src/session.ts";
 import type { ContentStore } from "../src/store.ts";
 import { routingText } from "../src/prompt.ts";
@@ -727,4 +730,138 @@ test("a failing prune never blocks opening the store", async (t) => {
   assert.ok(runtime.env.store, "the store stays available");
   assert.ok(runtime.env.sessions);
   assert.equal(runtime.env.store!.index("notes", "still usable").source, "notes");
+});
+
+// --- diagnostic logs -------------------------------------------------------
+
+async function readDayLog(dirs: EntryDirs): Promise<string> {
+  return readFile(join(dirs.dataDir, "logs", logFileName(new Date())), "utf8");
+}
+
+async function openEntryLogSession(
+  t: TestContext,
+  prefix: string,
+  sessionId: string,
+): Promise<{ dirs: EntryDirs; pi: FakePi }> {
+  const dirs = makeEntryDirs(t, prefix);
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+  return { dirs, pi };
+}
+
+test("the entry logs its load line with the version and flushes on session_shutdown", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-load-", "s-load");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(
+    text,
+    /^\S+  INFO   load: pi-context-mode \d+\.\d+\.\d+ loaded dataDir=\S+ node=v\d+\.\d+\.\d+/m,
+    text,
+  );
+});
+
+test("a failing hook lands in the day log with its label and session", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-hook-", "s-hook");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  // Break the store behind the hook's back: the next tool result cannot be recorded.
+  const sqlite = await import("node:sqlite");
+  const raw = new sqlite.DatabaseSync(join(dirs.dataDir, "store.db"));
+  raw.exec("DROP TABLE events");
+  raw.close();
+
+  await pi.emit("tool_result", eventPayload("bash", { command: "ls" }, [{ type: "text", text: "ok" }]));
+  assert.equal(
+    await pi.emit("tool_result", eventPayload("bash", { command: "ls" }, [{ type: "text", text: "ok" }])),
+    undefined,
+    "the hook still returns undefined: the failure stays inside the fail-safe",
+  );
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  ERROR  \[s-hook\]  tool_result: no such table: events$/m, text);
+  const errorLines = text.split("\n").filter((line) => /  ERROR  /.test(line));
+  assert.equal(errorLines.length, 2, "one line per failing call");
+});
+
+test("a tool error is logged at warn level", async (t) => {
+  const { dirs, pi } = await openEntryLogSession(t, "pi-ctx-log-tool-", "s-tool");
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  const result = await pi.tools.get("pi_ctx_execute")!.execute("call", { language: "cobol", code: "x" });
+  assert.equal(result.isError, true);
+  const fine = await pi.tools.get("pi_ctx_execute")!.execute("call", { language: "javascript", code: "console.log(1)" });
+  assert.equal(fine.isError, false);
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  WARN   \[s-tool\]  tool pi_ctx_execute: pi_ctx_execute: unsupported language "cobol"/m, text);
+  assert.equal(/tool pi_ctx_execute: \(no output\)|console\.log/.test(text), false, "successful calls are not logged");
+});
+
+test("a store that cannot be opened is logged with its real error and named by pi_ctx_doctor", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-log-open-");
+  // A directory where the database file must be: SQLite cannot open it.
+  mkdirSync(join(dirs.dataDir, "store.db"));
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s-open" });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+
+  const doctor = await pi.tools.get("pi_ctx_doctor")!.execute("call", {});
+  assert.equal(doctor.isError, false, resultText(doctor));
+  assert.match(resultText(doctor), /\[fail\] node:sqlite: the store could not be opened: .+\(see the logs folder\)/);
+  assert.doesNotMatch(resultText(doctor), /unavailable in this Node build/, "the real reason replaces the misleading one");
+
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  ERROR  \[s-open\]  store: /m, text);
+});
+
+test("a schema migration and a prune that deleted rows are logged", async (t) => {
+  const dirs = makeEntryDirs(t, "pi-ctx-log-migrate-");
+  // Leave a 0.2.x store behind: the next session start has to migrate it.
+  const sqlite = await import("node:sqlite");
+  const legacy = new sqlite.DatabaseSync(join(dirs.dataDir, "store.db"));
+  legacy.exec(MIGRATIONS[0].sql);
+  legacy.exec("PRAGMA user_version = 1");
+  legacy.close();
+  setEnv(t, {
+    PI_CONTEXT_MODE_DISABLED: undefined,
+    PI_CONTEXT_MODE_DIR: dirs.dataDir,
+    PI_CODING_AGENT_DIR: dirs.agentDir,
+  });
+  const pi = new FakePi({ cwd: dirs.projectDir, sessionId: "s-mig" });
+  const entry = await loadEntry();
+  entry(pi as unknown as ExtensionAPI);
+  await pi.emit("session_start", { type: "session_start", reason: "startup" });
+  const indexed = await pi.tools.get("pi_ctx_index")!.execute("call", {
+    content: "## Notes\npruneword lives here",
+    source: "notes",
+  });
+  assert.equal(indexed.isError, false, resultText(indexed));
+
+  // Age the row past the retention window and rewind the prune throttle.
+  const raw = new sqlite.DatabaseSync(join(dirs.dataDir, "store.db"));
+  raw.prepare("UPDATE content SET created_at = ?").run(Date.now() - 40 * 86_400_000);
+  raw.exec("UPDATE meta SET value = '0' WHERE key = 'last_prune_at'");
+  raw.close();
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+  await pi.emit("session_start", { type: "session_start", reason: "new" });
+  await pi.emit("session_shutdown", { type: "session_shutdown", reason: "quit" });
+
+  const text = await readDayLog(dirs);
+  assert.match(text, /^\S+  INFO   \[s-mig\]  store: migrated schema from v1 to v2$/m, text);
+  assert.match(text, /^\S+  INFO   \[s-mig\]  retention: pruned old rows and cache files content=1 events=0 cache=0$/m, text);
 });
