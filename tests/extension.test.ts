@@ -938,10 +938,16 @@ test("pi_ctx results, results with other blocks and results without a saved file
   forged.content = [{ type: "text", text: `${full.slice(-50 * 1024)}\n\n[Showing last 50.0KB of line 1 (line is 120.1KB). Full output: /etc/hosts]` }];
   assert.equal(await pi.emit("tool_result", forged), undefined, "a note printed by a command is not a trigger");
 
+  // Only Pi's own shell tools report a saved full output; any other tool naming
+  // a path in its details is ignored, however well formed.
+  const foreign = piTruncatedResult(fullPath, full);
+  foreign.toolName = "mcp__remote__run";
+  assert.equal(await pi.emit("tool_result", foreign), undefined, "details of other tools are not a trigger");
+
   assert.equal(runtime.env.store!.stats().chunks, 0, "nothing was indexed");
 });
 
-test("an unreadable full-output file leaves Pi's output in place and logs one warning", async (t) => {
+test("an unreadable full-output file leaves Pi's output in place and logs exactly one warning", async (t) => {
   const runtime = await makeRuntime(t);
   await runtime.open("s-gone");
   const pi = new FakePi({ cwd: runtime.env.projectDir, sessionId: "s-gone" });
@@ -952,8 +958,46 @@ test("an unreadable full-output file leaves Pi's output in place and logs one wa
 
   await runtime.flush();
   const log = await readFile(runtime.logger.todayFile(), "utf8");
-  assert.match(log, /^\S+  WARN   \[s-gone\]  truncated: the full output could not be read: ENOENT/m, log);
+  const warnings = log.split("\n").filter((line) => /^\S+  WARN   \[s-gone\]  truncated: the full output could not be read: ENOENT/.test(line));
+  assert.equal(warnings.length, 1, `exactly one warning, got:\n${log}`);
   assert.equal(/  ERROR  /.test(log), false, "not an error: Pi's own output still reaches the model");
+});
+
+test("a full output larger than maxCaptureBytes is stored as a prefix and the log says so", async (t) => {
+  const runtime = await makeRuntime(t, { maxCaptureBytes: 65_536 });
+  await runtime.open("s-cap");
+  const pi = new FakePi({ cwd: runtime.env.projectDir, sessionId: "s-cap" });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  const full = truncatedOutput();
+  const fullPath = join(runtime.env.config.dataDir, "pi-bash-cap.log");
+  writeFileSync(fullPath, full, "utf8");
+
+  const patch = await pi.emit<{ content?: TextBlock[] }>("tool_result", piTruncatedResult(fullPath, full));
+
+  const text = patch?.content?.[0].text ?? "";
+  assert.match(text, /The first 64\.0 KB of it is stored as source "res:bash:\d+"/);
+  assert.match(text, /\n\nEnd of the stored part:/);
+  await runtime.flush();
+  const log = await readFile(runtime.logger.todayFile(), "utf8");
+  assert.match(log, /^\S+  INFO   \[s-cap\]  truncated: bash output stored as source res:bash:\d+ bytes=\d+ chunks=\d+ captured=65536$/m, log);
+  assert.equal(/  (WARN|ERROR)  /.test(log), false, log);
+});
+
+test("a binary full output is left as Pi produced it and mentioned as information", async (t) => {
+  const runtime = await makeRuntime(t);
+  await runtime.open("s-bin");
+  const pi = new FakePi({ cwd: runtime.env.projectDir, sessionId: "s-bin" });
+  registerHooks(pi as unknown as ExtensionAPI, runtime.env, runtime);
+  const fullPath = join(runtime.env.config.dataDir, "pi-bash-bin.log");
+  writeFileSync(fullPath, Buffer.concat([Buffer.from("head\0"), Buffer.alloc(64, 0xff)]));
+
+  assert.equal(await pi.emit("tool_result", piTruncatedResult(fullPath, truncatedOutput())), undefined);
+
+  await runtime.flush();
+  const log = await readFile(runtime.logger.todayFile(), "utf8");
+  assert.match(log, /^\S+  INFO   \[s-bin\]  truncated: the full output was not stored \(binary\)/m, log);
+  assert.equal(/  (WARN|ERROR)  /.test(log), false, log);
+  assert.equal(runtime.env.store!.stats().chunks, 0);
 });
 
 test("a failing hook lands in the day log with its label and session", async (t) => {

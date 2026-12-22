@@ -134,6 +134,35 @@ test("a file over maxCaptureBytes is read as a well-formed prefix and the summar
   assert.ok(!captured.includes("\uFFFD"), "the incomplete character is dropped, not replaced");
   assert.ok(captured.startsWith("ééé"));
   assert.match(outcome.text, /The first 64\.0 KB of it is stored as source "res:bash:3"/);
+  assert.match(outcome.text, /\n\nEnd of the stored part:/, "the preview cannot show the end of what was not captured");
+  assert.equal(/End of the output:/.test(outcome.text), false);
+  assert.match(outcome.text, /; the rest was not stored; Pi's own file still has it\./);
+});
+
+test("a path that is not a regular file is skipped without opening it", async (t) => {
+  const { dir, store } = await setup(t);
+  const outcome = await storeOversizedOutput({
+    path: dir,
+    store,
+    source: "res:bash:dir",
+    toolName: "bash",
+    maxCaptureBytes: 8_388_608,
+  });
+  assert.deepEqual(outcome, { status: "skipped", reason: "not-file" });
+  assert.deepEqual(store.read("res:bash:dir").chunks, []);
+});
+
+test("content the store cannot chunk is reported as empty, not as stored", async (t) => {
+  const { dir, store } = await setup(t);
+  const outcome = await storeOversizedOutput({
+    path: write(dir, "blank.log", "   \n\n\t \n"),
+    store,
+    source: "res:bash:blank",
+    toolName: "bash",
+    maxCaptureBytes: 8_388_608,
+  });
+  assert.deepEqual(outcome, { status: "skipped", reason: "empty" });
+  assert.deepEqual(store.read("res:bash:blank").chunks, []);
 });
 
 test("binary, empty and missing files are skipped and nothing is indexed", async (t) => {

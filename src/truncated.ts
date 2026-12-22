@@ -1,4 +1,5 @@
-import { open, type FileHandle } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { open, stat, type FileHandle } from "node:fs/promises";
 import { formatBytes } from "./doctor.ts";
 import type { ContentStore } from "./store.ts";
 
@@ -18,7 +19,7 @@ const BINARY_PROBE_BYTES = 8192;
 
 export type OversizedOutcome =
   | { status: "stored"; text: string; bytes: number; chunks: number; cappedBytes: number }
-  | { status: "skipped"; reason: "missing" | "binary" | "empty"; error?: string };
+  | { status: "skipped"; reason: "missing" | "not-file" | "binary" | "empty"; error?: string };
 
 export interface OversizedOptions {
   path: string;
@@ -52,6 +53,20 @@ export function fullOutputPathOf(details: unknown): string | null {
 }
 
 export async function storeOversizedOutput(opts: OversizedOptions): Promise<OversizedOutcome> {
+  // The type is checked before opening: opening a special file such as a FIFO
+  // would block until a writer appears, and a hook must never hang.
+  let info: Stats;
+  try {
+    info = await stat(opts.path);
+  } catch (err) {
+    return { status: "skipped", reason: "missing", error: err instanceof Error ? err.message : String(err) };
+  }
+  if (!info.isFile()) {
+    return { status: "skipped", reason: "not-file" };
+  }
+  if (info.size === 0) {
+    return { status: "skipped", reason: "empty" };
+  }
   let handle: FileHandle;
   try {
     handle = await open(opts.path, "r");
@@ -59,13 +74,9 @@ export async function storeOversizedOutput(opts: OversizedOptions): Promise<Over
     return { status: "skipped", reason: "missing", error: err instanceof Error ? err.message : String(err) };
   }
   try {
-    const info = await handle.stat();
-    if (!info.isFile() || info.size === 0) {
-      return { status: "skipped", reason: "empty" };
-    }
     const probe = Buffer.alloc(Math.min(BINARY_PROBE_BYTES, info.size));
-    await handle.read(probe, 0, probe.length, 0);
-    if (probe.includes(0)) {
+    const probed = await handle.read(probe, 0, probe.length, 0);
+    if (probe.subarray(0, probed.bytesRead).includes(0)) {
       return { status: "skipped", reason: "binary" };
     }
 
@@ -79,9 +90,13 @@ export async function storeOversizedOutput(opts: OversizedOptions): Promise<Over
       }
       filled += bytesRead;
     }
-    const capped = filled < info.size;
+    // Capped only when the cap, not the end of the file, stopped the read.
+    const capped = filled === wanted && filled < info.size;
     const text = decodePrefix(buffer.subarray(0, filled), capped);
     const indexed = opts.store.index(opts.source, text);
+    if (indexed.chunks === 0) {
+      return { status: "skipped", reason: "empty" };
+    }
     return {
       status: "stored",
       text: summarize({
@@ -119,16 +134,16 @@ function summarize(input: SummaryInput): string {
       : "part of it";
   const scope =
     input.cappedBytes > 0
-      ? `The first ${formatBytes(input.capturedBytes)} of it is stored`
-      : "The complete output is stored";
+      ? `The first ${formatBytes(input.capturedBytes)} of it is stored as source "${input.source}"; the rest was not stored; Pi's own file still has it.`
+      : `The complete output is stored as source "${input.source}".`;
   const quoted = input.source.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   return [
-    `${input.toolName} output was ${formatBytes(input.totalBytes)}, more than Pi shows at once, so Pi kept only ${kept}. ${scope} as source "${input.source}".`,
+    `${input.toolName} output was ${formatBytes(input.totalBytes)}, more than Pi shows at once, so Pi kept only ${kept}. ${scope}`,
     "",
     "Start of the output:",
     cutFromStart(input.text, HEAD_BYTES).trimEnd(),
     "",
-    "End of the output:",
+    input.cappedBytes > 0 ? "End of the stored part:" : "End of the output:",
     cutFromEnd(input.text, TAIL_BYTES).trimStart(),
     "",
     `Retrieve all: pi_ctx_get({ source: "${quoted}" })`,
@@ -141,15 +156,21 @@ function decodePrefix(buffer: Buffer, cut: boolean): string {
   return cut && text.endsWith("\uFFFD") ? text.slice(0, -1) : text;
 }
 
+/** The first `maxBytes` of `text`, never inside a character. */
 function cutFromStart(text: string, maxBytes: number): string {
-  const bytes = Buffer.from(text, "utf8");
-  return decodePrefix(bytes.subarray(0, maxBytes), bytes.length > maxBytes);
+  // Characters are at least as long as their bytes: this slice covers the
+  // whole range, and only it is re-encoded.
+  const candidate = text.slice(0, maxBytes);
+  const bytes = Buffer.from(candidate, "utf8");
+  return bytes.length > maxBytes ? decodePrefix(bytes.subarray(0, maxBytes), true) : candidate;
 }
 
 function cutFromEnd(text: string, maxBytes: number): string {
-  const bytes = Buffer.from(text, "utf8");
-  const start = Math.max(0, bytes.length - maxBytes);
-  const cut = bytes.subarray(start).toString("utf8");
+  const candidate = text.slice(-maxBytes);
+  const bytes = Buffer.from(candidate, "utf8");
+  if (bytes.length <= maxBytes) {
+    return candidate;
+  }
   // Leading bytes of a split character decode to replacement characters.
-  return bytes.length > maxBytes ? cut.replace(/^\uFFFD+/, "") : cut;
+  return bytes.subarray(bytes.length - maxBytes).toString("utf8").replace(/^\uFFFD+/, "");
 }

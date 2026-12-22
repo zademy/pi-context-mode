@@ -83,6 +83,8 @@ declare module "@earendil-works/pi-coding-agent" {
     toolName: string;
     input: Record<string, unknown>;
     content: (TextContent | ImageContent)[];
+    /** Per-tool details from the host, e.g. `{ truncation, fullOutputPath }` for a truncated `bash` result. */
+    details?: unknown;
     isError: boolean;
   }
 

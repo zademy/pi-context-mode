@@ -305,6 +305,8 @@ export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime
  * Replaces a result Pi truncated with a summary of the complete output, which
  * is indexed first. Returns null whenever the result is left as it was.
  */
+const SAVED_OUTPUT_TOOLS = new Set(["bash", "powershell"]);
+
 async function storePiTruncatedOutput(
   runtime: PiRuntime,
   result: ToolResultEventLike,
@@ -313,6 +315,11 @@ async function storePiTruncatedOutput(
   const store = runtime.env.store;
   const content = result.content ?? [];
   if (!store || content.length === 0) {
+    return null;
+  }
+  // Only Pi's own shell tools report a saved full output. Any other tool
+  // naming a path in its details (an MCP server, another extension) is ignored.
+  if (!SAVED_OUTPUT_TOOLS.has(result.toolName)) {
     return null;
   }
   // Only a plain text result is rewritten; images and other blocks stay.
@@ -333,7 +340,7 @@ async function storePiTruncatedOutput(
   });
   if (outcome.status === "skipped") {
     if (outcome.reason === "missing") {
-      runtime.logger.warn("truncated", `the full output could not be read: ${outcome.error ?? "unknown error"}`, { path });
+      runtime.logger.warn("truncated", `the full output could not be read: ${outcome.error ?? "unknown error"}`);
     } else {
       runtime.logger.info("truncated", `the full output was not stored (${outcome.reason})`, { path });
     }
