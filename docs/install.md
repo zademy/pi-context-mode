@@ -150,11 +150,12 @@ bash scripts/live-check.sh
 
 ## For maintainers
 
-Releases reach npm through the `Release` workflow once `Tests` passes on
-`main`. It needs the repository secret `NPM_TOKEN`; see the *Releases* section
-of [CONTRIBUTING.adoc](https://github.com/zademy/pi-context-mode/blob/main/CONTRIBUTING.adoc).
-If `pi install` keeps serving an old version, that secret is the first thing
-to check.
+The `Release` workflow creates the GitHub release once `Tests` passes on
+`main`. Publishing to npm is manual: run `npm publish --access public` from
+the released commit (see the *Releases* section of
+[CONTRIBUTING.adoc](https://github.com/zademy/pi-context-mode/blob/main/CONTRIBUTING.adoc)).
+If `pi install` keeps serving an old version, the latest version has not
+been published yet; check with `npm view @zademy/pi-context-mode version`.
 
 To disable the extension temporarily without uninstalling, set
 `PI_CONTEXT_MODE_DISABLED=1` in the environment that starts Pi, or set

@@ -3,6 +3,12 @@
 **Status:** approved (user said "Me parece bien" to the P0 design).
 **Initiative:** Hindsight page `kp-168bcb448b9b4eadaa59f21d9fcbfb74`.
 
+**Amendment (2026-12-22):** goal 4 (npm publish guard) was dropped. The
+maintainer publishes to npm by hand, so the release workflow only creates the
+GitHub release and references no npm token or provenance. Goal 3 (typecheck)
+ships as described; the host API types come from `types/pi-coding-agent.d.ts`
+instead of the host package as a devDependency.
+
 ## Intent and why
 
 `pi-context-mode` compacts large JSON results into a short preview and promises

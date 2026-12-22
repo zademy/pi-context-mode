@@ -10,6 +10,8 @@
 
 **Spec:** docs/superpowers/specs/2026-12-22-p0-get-typecheck-publish-design.md
 
+> **Amendment (2026-12-22):** Task 5 was reduced to removing npm publishing from `release.yml` (the maintainer publishes by hand): no token, no provenance, no registry check.
+
 ## Global Constraints
 
 - Zero runtime npm deps; typescript is devDependency only. No MCP.

@@ -7,8 +7,6 @@ on:
 
 permissions:
   contents: write
-  # npm provenance attestations are signed with the workflow's OIDC token.
-  id-token: write
 
 jobs:
   release:
@@ -29,7 +27,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: "22.19.0"
-          registry-url: "https://registry.npmjs.org"
 
       - name: Obtener versión
         id: ver
@@ -59,35 +56,6 @@ jobs:
           } > release-notes.md
           gh release create "$VERSION" --target "$SHA" --title "$VERSION" --notes-file release-notes.md --latest
 
-      - name: Publicar en npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "::error title=NPM_TOKEN missing::The GitHub release exists but npm would keep serving the previous version. Set the repository secret NPM_TOKEN (an npm granular access token with publish permission for the @zademy scope) with 'gh secret set NPM_TOKEN', then re-run this workflow."
-            exit 1
-          fi
-          PKG_VERSION="${VERSION#v}"
-          if npm view "@zademy/pi-context-mode@$PKG_VERSION" version >/dev/null 2>&1; then
-            echo "Version $PKG_VERSION is already on npm; nothing to publish"
-            exit 0
-          fi
-          # Provenance needs `id-token: write`. If attestation is unavailable the
-          # package still ships, with a visible warning instead of a silent skip.
-          if ! npm publish --access public --provenance; then
-            echo "::warning title=Published without provenance::npm publish --provenance failed (see the error above); retrying without provenance."
-            npm publish --access public
-          fi
-          # The registry can lag a few seconds behind a publish; poll before
-          # declaring the version missing.
-          for attempt in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            PUBLISHED="$(npm view "@zademy/pi-context-mode@$PKG_VERSION" version 2>/dev/null || true)"
-            if [ "$PUBLISHED" = "$PKG_VERSION" ]; then
-              echo "Published @zademy/pi-context-mode@$PKG_VERSION to npm"
-              exit 0
-            fi
-            sleep 5
-          done
-          echo "::error title=Not on npm::@zademy/pi-context-mode@$PKG_VERSION is still not visible on the registry one minute after publishing."
-          exit 1
+      # La publicación en npm es manual (`npm publish --access public` desde el
+      # commit del release): este workflow solo crea el release en GitHub y no
+      # usa ningún token de npm.

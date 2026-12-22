@@ -146,22 +146,19 @@ docs/             Installation guide and design notes
 
 == Releases
 
-`main` is the release branch. Merging `develop` into `main` runs the `Tests` workflow and then the `Release` workflow, which:
+`main` is the release branch. Merging `develop` into `main` runs the `Tests` workflow and then the `Release` workflow, which reads the version from `package.json` and creates the GitHub release (`v<version>`) with the list of commits since the previous tag.
 
-. reads the version from `package.json`,
-. creates the GitHub release (`v<version>`) with the list of commits since the previous tag, and
-. publishes `@zademy/pi-context-mode@<version>` to npm with a provenance attestation, then checks that the version is visible on the registry.
-
-Publishing needs the repository secret `NPM_TOKEN`, an npm granular access token with publish permission for the `@zademy` scope:
+Publishing to npm is a manual step by the maintainer. The workflow never publishes and needs no npm token. From a clean checkout of the released commit:
 
 [source,bash]
 ----
-gh secret set NPM_TOKEN
+git checkout v<version>
+npm publish --access public
 ----
 
-Without it the release job fails on purpose (`NPM_TOKEN missing`): the GitHub release would exist while `pi install` kept serving the previous version. Add the secret and re-run the workflow; the release and publish steps are both idempotent.
+`prepublishOnly` runs the test suite first and npm asks for a one-time password. Confirm with `npm view @zademy/pi-context-mode version`: until it matches `package.json`, `pi install npm:@zademy/pi-context-mode` keeps serving the previous version.
 
-Before merging to `main`, update `CHANGELOG.md` and the `version` field in `package.json` (https://semver.org/[SemVer]: a new tool or a behavior change is a minor bump). To publish by hand instead, run `npm publish --access public` from a clean checkout; npm asks for a one-time password.
+Before merging to `main`, update `CHANGELOG.md` and the `version` field in `package.json` (https://semver.org/[SemVer]: a new tool or a behavior change is a minor bump).
 
 == Reporting Bugs and Requesting Features
 

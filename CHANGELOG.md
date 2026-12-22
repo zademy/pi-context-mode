@@ -11,7 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `pi_ctx_get`, a tenth tool that reads back the full stored text of a source (all chunks in order, or one `chunk_index` at a time) within `maxOutputBytes`. It closes the loop that compaction left open: a compacted result could previously only point at `pi_ctx_search` snippets.
 - `npm run typecheck` (`tsc --noEmit`) over `src/`, `extensions/`, `tests/`, and `types/`, run in CI on every platform. TypeScript, `@types/node`, and `typebox` are dev dependencies only; the package still has zero runtime dependencies and no build step.
-- The release workflow publishes npm provenance attestations and fails when the `NPM_TOKEN` secret is missing or the released version is not visible on the registry, instead of skipping the publish silently.
+
+### Removed
+
+- Automatic npm publishing from the release workflow. It depended on an `NPM_TOKEN` secret and skipped silently without it; publishing is now an explicit manual step (`npm publish --access public`), and the workflow only creates the GitHub release.
 
 ### Changed
 
