@@ -76,7 +76,7 @@ const SCRIPT_FILENAME: Record<Language, string> = {
 };
 
 const SECRET_ENV_KEY = /(KEY|TOKEN|SECRET|PASSWORD)/i;
-// Node 26 colorizes console.log when FORCE_COLOR is set (npm sets it for
+// Node can colorize console.log when FORCE_COLOR is set (npm sets it for
 // lifecycle scripts in a TTY); sandbox output must stay plain text.
 const COLOR_ENV_KEY = /^(FORCE_COLOR|CLICOLOR_FORCE)$/i;
 

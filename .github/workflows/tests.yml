@@ -17,6 +17,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ["22.19.0"]
+        include:
+          - os: ubuntu-latest
+            node: "26"
     runs-on: ${{ matrix.os }}
     # If a sandbox subprocess hangs, fail the job instead of consuming the
     # default 6-hour timeout.
@@ -26,8 +30,8 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "26"
+          node-version: ${{ matrix.node }}
 
-      # No npm dependencies: the project runs directly on Node 26.
+      # No npm dependencies: the project runs directly on Node.js 22.19+.
       - name: Run tests
         run: npm test

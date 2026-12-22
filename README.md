@@ -7,7 +7,7 @@
 [![npm version](https://img.shields.io/npm/v/@zademy/pi-context-mode?style=flat-square)](https://www.npmjs.com/package/@zademy/pi-context-mode)
 [![npm downloads](https://img.shields.io/npm/dm/@zademy/pi-context-mode?style=flat-square)](https://www.npmjs.com/package/@zademy/pi-context-mode)
 [![Pi](https://img.shields.io/badge/Pi-1.10%2B-6B46C1?style=flat-square)](https://github.com/earendil-works/pi)
-[![Node.js](https://img.shields.io/badge/Node.js-26%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
+[![Node.js](https://img.shields.io/badge/Node.js-22.19%2B-339933?style=flat-square&logo=nodedotjs&logoColor=white)](https://nodejs.org)
 [![Runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-0-success?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/package.json)
 [![License](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)
 
@@ -23,7 +23,7 @@
 
 `pi-context-mode` registers nine `pi_ctx_*` tools, the `/pi-ctx-doctor` and `/pi-ctx-stats` commands, and native Pi hooks that block oversized reads and downloads, compact large JSON results into SQLite, and keep a small session summary across compaction.
 
-It is written from scratch for Pi: **it does not use MCP**, **it has zero runtime npm dependencies**, and **it needs no build step**. It runs inside the Pi process and uses `node:sqlite` with FTS5 when available. The tests run directly on Node 26 (TypeScript type stripping).
+It is written from scratch for Pi: **it does not use MCP**, **it has zero runtime npm dependencies**, and **it needs no build step**. It runs inside the Pi process and uses `node:sqlite` with FTS5 when available. The tests run directly on Node.js 22.19+ (TypeScript type stripping).
 
 ## What it does
 
@@ -37,7 +37,7 @@ It is written from scratch for Pi: **it does not use MCP**, **it has zero runtim
 ## Requirements
 
 - **Pi 1.10+**: the extension targets the Pi 1.10 extension API and imports `typebox` and `@earendil-works/pi-coding-agent` from the host. Neither is an npm dependency of this package.
-- **Node 26** with `node:sqlite` and FTS5 for the tools that use the store. Without `node:sqlite` the extension still loads and every store-backed tool returns a clear error; `pi_ctx_doctor` and `/pi-ctx-doctor` report it.
+- **Node.js 22.19+** with `node:sqlite` and FTS5 for the tools that use the store (the same Node floor as Pi 1.10). Without `node:sqlite` the extension still loads and every store-backed tool returns a clear error; `pi_ctx_doctor` and `/pi-ctx-doctor` report it.
 - **Sandbox runtimes** detected on demand (`javascript` and `typescript` via `node`; `shell`, `python`, `ruby`, `php`, `perl`, `r`, `go`, `rust`, and `csharp` when their toolchain is installed). If a runtime is missing, the tool returns an error listing the ones that are installed.
 
 ## Install
@@ -150,11 +150,11 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
 
 ## Development
 
-The tests run directly on Node 26 (TypeScript type stripping, no build):
+The tests run directly on Node.js 22.19+ (TypeScript type stripping, no build):
 
 ```bash
-npm test            # node --import ./tests/support/host-stub.mjs --test tests/
-node --test tests/  # also works: extension.test.ts imports the host stub
+npm test      # node --import ./tests/support/host-stub.mjs --test
+node --test   # also works: extension.test.ts imports the host stub
 ```
 
 The `host-stub.mjs` preload resolves `typebox` and `@earendil-works/pi-coding-agent` for tests only; production code gets both from the Pi host.
