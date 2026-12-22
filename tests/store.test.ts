@@ -411,3 +411,82 @@ test("stats reports chunks, bytes, sources and event counts for this project", a
   assert.equal(stats.events, 1);
   assert.equal(stats.sessions, 1);
 });
+
+test("read returns all chunks of a source in order with totalChunks and bytes", async (t) => {
+  const db = await openTestDb(t);
+  const store = new ContentStore(db, "/tmp/pi-ctx-project-read");
+  store.index("notes", "## Alpha\nThis note contains a needle for search.\n\n## Beta\nNothing relevant here.");
+
+  const result = store.read("notes");
+  assert.equal(result.source, "notes");
+  assert.equal(result.totalChunks, 2);
+  assert.equal(result.chunks.length, 2);
+  assert.equal(result.chunks[0].chunkIndex, 0);
+  assert.equal(result.chunks[1].chunkIndex, 1);
+  assert.ok(result.chunks[0].text.includes("Alpha"));
+  assert.ok(result.chunks[1].text.includes("Beta"));
+  const expectedBytes = result.chunks.reduce((sum, c) => sum + Buffer.byteLength(c.text, "utf8"), 0);
+  assert.equal(result.bytes, expectedBytes);
+});
+
+test("read with chunkIndex returns only that chunk but keeps the full totalChunks", async (t) => {
+  const db = await openTestDb(t);
+  const store = new ContentStore(db, "/tmp/pi-ctx-project-read-chunk");
+  store.index("notes", "## Alpha\nfirst section text.\n\n## Beta\nsecond section text.");
+
+  const result = store.read("notes", 1);
+  assert.equal(result.totalChunks, 2);
+  assert.equal(result.chunks.length, 1);
+  assert.equal(result.chunks[0].chunkIndex, 1);
+  assert.ok(result.chunks[0].text.includes("Beta"));
+  assert.equal(result.bytes, Buffer.byteLength(result.chunks[0].text, "utf8"));
+});
+
+test("read of an unknown source returns an empty result", async (t) => {
+  const db = await openTestDb(t);
+  const store = new ContentStore(db, "/tmp/pi-ctx-project-read-unknown");
+  store.index("notes", "## Notes\nsome content");
+
+  const result = store.read("does-not-exist");
+  assert.equal(result.source, "does-not-exist");
+  assert.deepEqual(result.chunks, []);
+  assert.equal(result.totalChunks, 0);
+  assert.equal(result.bytes, 0);
+});
+
+test("read with an out-of-range chunkIndex returns no chunks but the real totalChunks", async (t) => {
+  const db = await openTestDb(t);
+  const store = new ContentStore(db, "/tmp/pi-ctx-project-read-range");
+  store.index("notes", "## Alpha\nfirst.\n\n## Beta\nsecond.");
+
+  const result = store.read("notes", 99);
+  assert.deepEqual(result.chunks, []);
+  assert.equal(result.totalChunks, 2);
+  assert.equal(result.bytes, 0);
+});
+
+test("read reflects chunks appended to an existing source", async (t) => {
+  const db = await openTestDb(t);
+  const store = new ContentStore(db, "/tmp/pi-ctx-project-read-append");
+  store.index("notes", "## One\nfirstpartword");
+  store.index("notes", "## Two\nsecondpartword");
+
+  const result = store.read("notes");
+  assert.equal(result.totalChunks, 2);
+  assert.equal(result.chunks.length, 2);
+  assert.equal(result.chunks[0].chunkIndex, 0);
+  assert.equal(result.chunks[1].chunkIndex, 1);
+  assert.ok(result.chunks[1].text.includes("secondpartword"));
+});
+
+test("read is scoped to the project and does not leak another project's source", async (t) => {
+  const db = await openTestDb(t);
+  const storeA = new ContentStore(db, "/tmp/pi-ctx-project-read-a");
+  const storeB = new ContentStore(db, "/tmp/pi-ctx-project-read-b");
+  storeA.index("notes", "## A\nprojectoneword");
+
+  const resultB = storeB.read("notes");
+  assert.deepEqual(resultB.chunks, []);
+  assert.equal(resultB.totalChunks, 0);
+  assert.equal(storeA.read("notes").totalChunks, 1);
+});
