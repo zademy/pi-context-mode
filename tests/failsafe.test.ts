@@ -1,6 +1,49 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { failSafe } from "../src/failsafe.ts";
+import { failSafe, setFailSafeReporter } from "../src/failsafe.ts";
+
+test("an installed reporter receives every failure, runs beside a per-call onError, and can never escape", async () => {
+  const seen: Array<[string, unknown]> = [];
+  setFailSafeReporter((label, err) => seen.push([label, err]));
+  try {
+    await failSafe("tool_call", () => {
+      throw new Error("one");
+    });
+    await failSafe("message_end", async () => {
+      throw new Error("two");
+    });
+    const perCall: string[] = [];
+    await failSafe(
+      "tool_result",
+      () => {
+        throw new Error("three");
+      },
+      (label) => perCall.push(label),
+    );
+    assert.deepEqual(
+      seen.map(([label, err]) => [label, (err as Error).message]),
+      [
+        ["tool_call", "one"],
+        ["message_end", "two"],
+        ["tool_result", "three"],
+      ],
+    );
+    assert.deepEqual(perCall, ["tool_result"], "a per-call onError still runs");
+
+    setFailSafeReporter(() => {
+      throw new Error("the reporter itself failed");
+    });
+    assert.equal(
+      await failSafe("x", () => {
+        throw new Error("four");
+      }),
+      undefined,
+      "a broken reporter must not break the fail-safe",
+    );
+  } finally {
+    setFailSafeReporter(null);
+  }
+});
 
 test("failSafe returns the value of a sync function", async () => {
   assert.equal(await failSafe("x", () => 1), 1);

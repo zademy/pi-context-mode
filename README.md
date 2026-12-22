@@ -89,7 +89,7 @@ The ten tools are registered as native Pi tools (`pi.registerTool`). None of the
 | `pi_ctx_get` | `source`, optional `chunk_index` | Reads back the full stored text of a source: all chunks in order, or only `chunk_index` (0-based). Output is truncated to `maxOutputBytes`; when that happens the result says how to page through the chunks. This is the retrieval path for compacted results. |
 | `pi_ctx_fetch_and_index` | `url` or `requests` (`{ url, source? }[]`), optional `source`, `ttl`, `concurrency` | Fetches pages, converts HTML to markdown (hand-written, zero dependencies), caches by URL for `ttl` hours (default `fetchTtlHours`), indexes the full text, and returns a short preview per `source`. |
 | `pi_ctx_stats` | none | Reports chunks, bytes, sources, events, sessions, the store size on disk, the retention window, and the data directory. |
-| `pi_ctx_doctor` | none | Read-only checks: a `node:sqlite` ping, data directory writability (with the store size on disk), detected runtimes, and a warning if a leftover `mcpServers["open-context-mode"]` entry exists in `mcp.json`. Never modifies `mcp.json`. |
+| `pi_ctx_doctor` | none | Read-only checks: a `node:sqlite` ping, data directory writability (with the store size on disk), detected runtimes, and a warning if a leftover `mcpServers["open-context-mode"]` entry exists in `mcp.json`. Never modifies `mcp.json`. It also names the logs folder with today's problem count, and reports the real error when the store could not be opened. |
 | `pi_ctx_purge` | `scope` (`source`\|`project`\|`all`), optional `target`, `confirm: true` | Destructive cleanup of content and events. Requires `confirm: true`; `target` is required for `scope: "source"`. |
 
 `pi_ctx_index` and `pi_ctx_purge` use `executionMode: "sequential"` so their writes to the store do not race with other tool calls in the same turn.
@@ -100,14 +100,14 @@ URLs passed to `pi_ctx_fetch_and_index` are supplied by the caller; the expected
 
 | Command | Description |
 |---|---|
-| `/pi-ctx-doctor` | Runs the same read-only checks as `pi_ctx_doctor`: `node:sqlite` store ping, data directory writability and store size, sandbox runtimes, and a leftover `mcpServers["open-context-mode"]` entry in `mcp.json` (warning only). |
+| `/pi-ctx-doctor` | Runs the same read-only checks as `pi_ctx_doctor`: `node:sqlite` store ping, data directory writability and store size, sandbox runtimes, and a leftover `mcpServers["open-context-mode"]` entry in `mcp.json` (warning only), plus the logs folder with today's problem count. |
 | `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, the store size on disk, the retention window, and the data directory. |
 
 There is no slash command to purge; `pi_ctx_purge` remains model-only with its `confirm: true` guard.
 
 ## Configuration
 
-Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-context-mode/` (Pi sets `PI_CODING_AGENT_DIR` when you use `--agent-dir`). You can change the location with `PI_CONTEXT_MODE_DIR`. The directory contains `store.db` (SQLite with WAL and FTS5), `cache/` for fetched pages, and an optional `config.json`. `config.json` is **never created automatically**; if it is missing or malformed, the defaults are used. The store maintains itself: indexed content, session events and cache files older than `retentionDays` are deleted when a session starts (at most once every six hours), and the SQLite schema is versioned, so a store created by an older release is upgraded in place on first start.
+Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-context-mode/` (Pi sets `PI_CODING_AGENT_DIR` when you use `--agent-dir`). You can change the location with `PI_CONTEXT_MODE_DIR`. The directory contains `store.db` (SQLite with WAL and FTS5), `cache/` for fetched pages, `logs/` with one diagnostic log per day, and an optional `config.json`. `config.json` is **never created automatically**; if it is missing or malformed, the defaults are used. The store maintains itself: indexed content, session events and cache files older than `retentionDays` are deleted when a session starts (at most once every six hours), and the SQLite schema is versioned, so a store created by an older release is upgraded in place on first start.
 
 ```json
 {
@@ -121,7 +121,9 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
   "sandboxTimeoutMs": 30000,
   "maxCaptureBytes": 8388608,
   "maxFetchBytes": 5242880,
-  "retentionDays": 30
+  "retentionDays": 30,
+  "logLevel": "info",
+  "logRetentionDays": 7
 }
 ```
 
@@ -140,6 +142,8 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
 | `maxCaptureBytes` | `8388608` | Most stdout (and, separately, stderr) bytes kept from one sandboxed run. The process keeps running; the result notes how many bytes were not captured |
 | `maxFetchBytes` | `5242880` | Largest response body `pi_ctx_fetch_and_index` reads into memory; larger pages fail with a clear error |
 | `retentionDays` | `30` | Days to keep indexed content, session events and cached pages; `0` keeps everything |
+| `logLevel` | `info` | Lowest level written to the day log: `error`, `warn` or `info` |
+| `logRetentionDays` | `7` | Days to keep day logs; `0` keeps them all |
 
 A numeric value outside its allowed range (or not an integer where one is required) falls back to that key's default, so for example `maxOutputBytes` can never disable truncation.
 
@@ -153,6 +157,7 @@ A numeric value outside its allowed range (or not an integer where one is requir
 | `maxCaptureBytes` | `65536` | `536870912` | yes |
 | `maxFetchBytes` | `65536` | `268435456` | yes |
 | `retentionDays` | `0` | `3650` | no |
+| `logRetentionDays` | `0` | `365` | yes |
 
 ### Environment variables
 
@@ -160,6 +165,31 @@ A numeric value outside its allowed range (or not an integer where one is requir
 - `PI_CONTEXT_MODE_DISABLED=1`: kill switch; the entry registers nothing and does not open the store.
 - `PI_CONTEXT_MODE_DEBUG=1`: writes fail-safe errors to stderr.
 - `PI_CODING_AGENT_DIR`: overrides Pi's configuration directory and determines the default `<agent dir>` (Pi sets it with `--agent-dir`).
+
+## Logs
+
+The extension keeps a small diagnostic log in `<data dir>/logs/`, by default `~/.pi/agent/pi-context-mode/logs/`, with one file per day: `pi-context-mode-YYYY-MM-DD.log`. Every line carries a local timestamp, a level, the session id and a label, so a day can be read top to bottom or grouped by session:
+
+```text
+2026-12-21T20:00:00.123-06:00  INFO   load: pi-context-mode 0.4.0 loaded dataDir=/Users/me/.pi/agent/pi-context-mode node=v22.19.0
+2026-12-21T20:14:02.510-06:00  WARN   [a1b2c3]  tool pi_ctx_execute: pi_ctx_execute: runtime for ruby not installed; available: javascript, typescript, shell, python
+2026-12-21T20:15:41.002-06:00  ERROR  [a1b2c3]  tool_result: unable to open database file
+    at …
+```
+
+| Level | What you will find there |
+|---|---|
+| `ERROR` | a hook or tool body failed inside the fail-safe (label and stack), or the store could not be opened, with the real SQLite error |
+| `WARN` | a tool returned an error of its own, or `node:sqlite` is unavailable in this Node build. For a failed tool only its reason is kept: the first line of the error, cut at 200 characters, with URLs reduced to scheme and host. Script output and denied command text never reach the log (a denied `pi_ctx_batch_execute` call is logged as a fixed sentence); a reason may name a project path or a source name |
+| `INFO` | the extension loaded (version, data directory, Node version), a schema migration was applied, a prune deleted rows |
+
+Prompts, tool inputs, file contents and command text are never logged. Lines are cut at 1000 characters, a stack at six lines, and each day's file stops at 5 MiB after one closing line (the size is re-read before every write, so several Pi processes share one cap), so a hook that fails on every call cannot grow it without bound. Day files older than `logRetentionDays` (default 7) are deleted when a session starts. Logging can itself fail, for example on a read-only home: the extension then keeps working and simply stops writing.
+
+`pi_ctx_doctor` and `/pi-ctx-doctor` end with a `logs` check that names the folder and how many problems today's file holds. To follow a session live:
+
+```bash
+tail -f ~/.pi/agent/pi-context-mode/logs/pi-context-mode-"$(date +%F)".log
+```
 
 ## Compatibility and non-interference
 

@@ -16,6 +16,8 @@ export type SearchHit = {
 export interface ToolResult {
   text: string;
   isError?: boolean;
+  /** One safe line for the day log when `text` may quote commands, URLs or output. */
+  summary?: string;
 }
 
 export interface ToolEnv {
@@ -30,4 +32,6 @@ export interface ToolEnv {
   runtimes?: Record<string, string | null>;
   /** Defaults to `<agent dir>/mcp.json` when absent; `runDoctor` only reads it. */
   mcpConfigPath?: string;
+  /** Why the store could not be opened, when `db` is null for that reason. */
+  storeError?: string | null;
 }

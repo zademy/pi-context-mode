@@ -4,10 +4,11 @@ import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@earendil-
 import type { Config } from "../src/config.ts";
 import { compactToolResultContent, type ToolResultBlock } from "../src/compress.ts";
 import { openDb, type Db } from "../src/db.ts";
-import { failSafe } from "../src/failsafe.ts";
+import { debugStderr, failSafe } from "../src/failsafe.ts";
 import { routingText } from "../src/prompt.ts";
 import { pruneStore } from "../src/retention.ts";
 import { evaluateToolCall } from "../src/routing.ts";
+import { Logger, pruneLogs } from "../src/logger.ts";
 import { SessionLog } from "../src/session.ts";
 import { ContentStore } from "../src/store.ts";
 import type { ToolEnv } from "../src/types.ts";
@@ -61,6 +62,7 @@ interface SessionEventLike {
  */
 export class PiRuntime {
   readonly env: ToolEnv;
+  readonly logger: Logger;
   private db: Db | null = null;
 
   constructor(config: Config, options: PiRuntimeOptions) {
@@ -72,15 +74,21 @@ export class PiRuntime {
       sessions: null,
       db: null,
       mcpConfigPath: join(options.agentDir, "mcp.json"),
+      storeError: null,
     };
+    this.logger = new Logger({ logDir: join(config.dataDir, "logs"), level: config.logLevel });
   }
 
   /** Set the session id (and optionally the project dir) and ensure the DB is open. */
   async open(sessionId: string, projectDir: string = this.env.projectDir): Promise<void> {
     this.env.sessionId = sessionId;
+    this.logger.setSession(sessionId);
     if (typeof projectDir === "string" && projectDir !== "") {
       this.env.projectDir = projectDir;
     }
+    // Housekeeping that needs no store: old day files go even when the store
+    // cannot open, which is exactly when the log matters most.
+    await failSafe("logs", () => pruneLogs(this.logger.logDir, this.env.config.logRetentionDays));
     if (this.db === null) {
       const dataDir = this.env.config.dataDir;
       try {
@@ -88,37 +96,69 @@ export class PiRuntime {
       } catch {
         // openDb reports the failure; doctor explains an unwritable data dir.
       }
-      const opened = await openDb(join(dataDir, "store.db"));
+      let opened: Db | null = null;
+      try {
+        opened = await openDb(join(dataDir, "store.db"), {
+          onMigrate: (from, to) =>
+            this.logger.info("store", from === 0 ? `created at schema v${to}` : `migrated schema from v${from} to v${to}`),
+        });
+      } catch (err) {
+        // Named for doctor and logged with the real reason: until now any open
+        // failure looked like "node:sqlite is unavailable".
+        this.env.db = null;
+        this.env.store = null;
+        this.env.sessions = null;
+        this.env.storeError = err instanceof Error ? err.message : String(err);
+        this.logger.error("store", err, { dataDir });
+        debugStderr(`store failed: ${this.env.storeError}`);
+        await this.logger.flush();
+        return;
+      }
       if (opened === null) {
         this.env.db = null;
         this.env.store = null;
         this.env.sessions = null;
+        this.env.storeError = null;
+        this.logger.warn("store", "node:sqlite is unavailable in this Node build; store-backed tools are disabled");
+        await this.logger.flush();
         return;
       }
       this.db = opened;
     }
+    this.env.storeError = null;
     this.env.db = this.db;
     this.env.store = new ContentStore(this.db, this.env.projectDir);
     this.env.sessions = new SessionLog(this.db, this.env.projectDir);
-    await this.prune();
+    await this.maintain();
+    // Startup diagnostics reach the disk before any tool or doctor call can
+    // read the folder, so the day log never lags behind what just happened.
+    await this.logger.flush();
   }
 
-  /** Retention runs once per session start, in a fail-safe of its own. */
-  private async prune(): Promise<void> {
+  /** Wait until every log entry handed over so far is on disk. */
+  flush(): Promise<void> {
+    return this.logger.flush();
+  }
+
+  /** Store retention, once per session start, behind the same fail-safe as the hooks. */
+  private async maintain(): Promise<void> {
     const db = this.db;
+    const config = this.env.config;
     if (db === null) {
       return;
     }
-    try {
-      await pruneStore(db, {
-        cacheDir: join(this.env.config.dataDir, "cache"),
-        retentionDays: this.env.config.retentionDays,
+    const pruned = await failSafe("retention", () =>
+      pruneStore(db, {
+        cacheDir: join(config.dataDir, "cache"),
+        retentionDays: config.retentionDays,
+      }),
+    );
+    if (pruned && !pruned.skipped && pruned.contentDeleted + pruned.eventsDeleted + pruned.cacheDeleted > 0) {
+      this.logger.info("retention", "pruned old rows and cache files", {
+        content: pruned.contentDeleted,
+        events: pruned.eventsDeleted,
+        cache: pruned.cacheDeleted,
       });
-    } catch (err) {
-      if (process.env.PI_CONTEXT_MODE_DEBUG === "1") {
-        const message = err instanceof Error ? err.message : String(err);
-        process.stderr.write(`[pi-context-mode] prune failed: ${message}\n`);
-      }
     }
   }
 
@@ -242,8 +282,10 @@ export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime
   });
 
   pi.on("session_shutdown", async () => {
-    return failSafe("session_shutdown", () => {
+    return failSafe("session_shutdown", async () => {
       runtime.close();
+      // Entries written just before shutdown must reach the disk.
+      await runtime.flush();
       return undefined;
     });
   });

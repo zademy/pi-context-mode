@@ -101,6 +101,44 @@ test("a 0.2.x database (schema v1 with rows) upgrades in place to the current ve
   }
 });
 
+test("openDb reports a migration once as from → to, and never for an up-to-date store", async (t) => {
+  const store = tempPath();
+  const sqlite = await import("node:sqlite");
+  const legacy = new sqlite.DatabaseSync(store.path);
+  legacy.exec(MIGRATIONS[0].sql);
+  legacy.exec("PRAGMA user_version = 1");
+  legacy.close();
+
+  const migrations: Array<[number, number]> = [];
+  const db = await openDb(store.path, { onMigrate: (from, to) => migrations.push([from, to]) });
+  assert.ok(db);
+  assert.deepEqual(migrations, [[1, 2]]);
+
+  const again: Array<[number, number]> = [];
+  const reopened = await openDb(store.path, { onMigrate: (from, to) => again.push([from, to]) });
+  assert.ok(reopened);
+  cleanupAfter(t, store, db, reopened);
+  assert.deepEqual(again, []);
+});
+
+test("a throwing onMigrate callback never fails the migration", async (t) => {
+  const store = tempPath();
+  const sqlite = await import("node:sqlite");
+  const legacy = new sqlite.DatabaseSync(store.path);
+  legacy.exec(MIGRATIONS[0].sql);
+  legacy.exec("PRAGMA user_version = 1");
+  legacy.close();
+
+  const db = await openDb(store.path, {
+    onMigrate: () => {
+      throw new Error("logger exploded");
+    },
+  });
+  assert.ok(db);
+  cleanupAfter(t, store, db);
+  assert.equal(scalar(db, "PRAGMA user_version"), SCHEMA_VERSION);
+});
+
 test("the hot queries use the new indexes", async (t) => {
   const store = tempPath();
   const db = await openDb(store.path);

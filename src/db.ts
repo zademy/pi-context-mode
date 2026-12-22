@@ -124,7 +124,12 @@ export function writeMeta(db: Db, key: string, value: string): void {
   ).run(key, value);
 }
 
-export async function openDb(path: string): Promise<Db | null> {
+export interface OpenDbHooks {
+  /** Called once when this open applied migration steps, as `from → to`. */
+  onMigrate?: (from: number, to: number) => void;
+}
+
+export async function openDb(path: string, hooks: OpenDbHooks = {}): Promise<Db | null> {
   let sqlite: SqliteModule;
   try {
     sqlite = (await import("node:sqlite")) as SqliteModule;
@@ -151,7 +156,7 @@ export async function openDb(path: string): Promise<Db | null> {
   };
   try {
     configure(db);
-    migrate(db);
+    migrate(db, hooks);
   } catch (error) {
     try {
       raw.close();
@@ -168,14 +173,16 @@ function configure(db: Db): void {
   db.exec("PRAGMA journal_mode=WAL");
 }
 
-function migrate(db: Db): void {
-  if (readSchemaVersion(db) >= SCHEMA_VERSION) {
+function migrate(db: Db, hooks: OpenDbHooks): void {
+  const start = readSchemaVersion(db);
+  if (start >= SCHEMA_VERSION) {
     return;
   }
   db.exec("BEGIN IMMEDIATE");
+  let current = start;
   try {
     // Read again under the write lock: another process may have migrated in between.
-    const current = readSchemaVersion(db);
+    current = readSchemaVersion(db);
     for (const step of MIGRATIONS) {
       if (step.version <= current) {
         continue;
@@ -187,6 +194,13 @@ function migrate(db: Db): void {
   } catch (error) {
     rollbackQuietly(db);
     throw error;
+  }
+  if (current < SCHEMA_VERSION && hooks.onMigrate) {
+    try {
+      hooks.onMigrate(current, SCHEMA_VERSION);
+    } catch {
+      // Observing a migration must never fail it.
+    }
   }
 }
 

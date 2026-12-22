@@ -72,6 +72,8 @@ test("defaults match the plan", (t) => {
   assert.equal(config.maxCaptureBytes, 8388608);
   assert.equal(config.maxFetchBytes, 5242880);
   assert.equal(config.retentionDays, 30);
+  assert.equal(config.logLevel, "info");
+  assert.equal(config.logRetentionDays, 7);
   assert.deepEqual(config.routing, { curl: true, wget: true, largeRead: true, shellFetch: true });
 });
 
@@ -126,6 +128,32 @@ test("integer keys reject fractions while fractional keys keep them", (t) => {
   assert.equal(config.fetchTtlHours, 0.5);
   assert.equal(config.retentionDays, 1.5);
   assert.equal(config.maxCaptureBytes, 1048576);
+});
+
+test("logLevel must be exactly one of error, warn or info; anything else falls back to info", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "pi-context-mode");
+  for (const invalid of ["debug", "ERROR", "verbose", 3, null, true, ["warn"]]) {
+    writeConfigFile(dataDir, JSON.stringify({ logLevel: invalid }));
+    assert.equal(loadConfig({ PI_CODING_AGENT_DIR: agentDir }).logLevel, "info", `logLevel: ${JSON.stringify(invalid)}`);
+  }
+  for (const valid of ["error", "warn", "info"]) {
+    writeConfigFile(dataDir, JSON.stringify({ logLevel: valid }));
+    assert.equal(loadConfig({ PI_CODING_AGENT_DIR: agentDir }).logLevel, valid);
+  }
+});
+
+test("logRetentionDays is validated like the other numeric keys", (t) => {
+  const agentDir = makeTempDir(t);
+  const dataDir = join(agentDir, "pi-context-mode");
+  for (const invalid of [-1, 400, 2.5, "7", null]) {
+    writeConfigFile(dataDir, JSON.stringify({ logRetentionDays: invalid }));
+    assert.equal(loadConfig({ PI_CODING_AGENT_DIR: agentDir }).logRetentionDays, 7, `logRetentionDays: ${JSON.stringify(invalid)}`);
+  }
+  writeConfigFile(dataDir, JSON.stringify({ logRetentionDays: 0 }));
+  assert.equal(loadConfig({ PI_CODING_AGENT_DIR: agentDir }).logRetentionDays, 0, "0 keeps every day file");
+  writeConfigFile(dataDir, JSON.stringify({ logRetentionDays: 14 }));
+  assert.equal(loadConfig({ PI_CODING_AGENT_DIR: agentDir }).logRetentionDays, 14);
 });
 
 test("missing config file returns defaults without creating anything", (t) => {
