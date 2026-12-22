@@ -8,7 +8,7 @@
 # Checks:
 #   (a) a bash curl call is denied with a pi_ctx_fetch_and_index redirect
 #   (b) a pi_ctx_* tool runs code and the transcript contains 42
-#   (c) a large bash JSON result reaches the model compacted, pointing at pi_ctx_search
+#   (c) a large bash JSON result reaches the model compacted, pointing at pi_ctx_get
 #   (d) a two-turn session triggers a real compaction and $TMP/data/store.db records it
 #   (e) a second extension's tool_result suffix and system prompt section both survive
 #
@@ -223,11 +223,11 @@ if (mode === "curl-block") {
   const compacted = ends.find((event) => {
     if (event.toolName !== "bash" || event.isError !== false) return false;
     const text = resultText(event.result);
-    return text.includes("JSON array (50 items)") && text.includes("pi_ctx_search");
+    return text.includes("JSON array (50 items)") && text.includes("pi_ctx_get");
   });
   if (!compacted) {
     fail(
-      `expected a compacted bash JSON result mentioning "JSON array (50 items)" and pi_ctx_search; got: ${describeToolEnds(ends)}`,
+      `expected a compacted bash JSON result mentioning "JSON array (50 items)" and pi_ctx_get; got: ${describeToolEnds(ends)}`,
     );
   }
   console.log(`compacted bash result: ${resultText(compacted.result).split("\n")[0]}`);

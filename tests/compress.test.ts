@@ -10,7 +10,7 @@ import { compactText, compactToolResultContent } from "../src/compress.ts";
 
 const THRESHOLD = 8192;
 const SOURCE = "big-result";
-const RETRIEVE_FOR_SOURCE = `Retrieve all: pi_ctx_search(queries: [...], source: "${SOURCE}")`;
+const RETRIEVE_FOR_SOURCE = `Retrieve all: pi_ctx_get({ source: "${SOURCE}" })`;
 
 type TestBlock = { type: string; text?: string; [key: string]: unknown };
 
@@ -62,7 +62,7 @@ test("a 50 KB JSON array is compacted to a short reference and the raw array sta
   assert.ok(result.compactedBytes <= 2048, `compacted to ${result.compactedBytes} bytes`);
   assert.ok(result.compactedBytes <= Math.floor(originalBytes / 4));
   assert.ok(result.text.includes("JSON array (50 items) — stored as big-result"));
-  assert.ok(result.text.includes("pi_ctx_search"));
+  assert.ok(result.text.includes("pi_ctx_get"));
   assert.ok(result.text.endsWith(RETRIEVE_FOR_SOURCE));
   assert.ok(result.text.includes('"name": "item-0"'));
   assert.ok(!result.text.includes("zq42needle"));
@@ -193,7 +193,7 @@ test("a plain object is compacted to a key summary with truncated inline values"
   assert.ok(longValue.length <= 120, `long value preview has ${longValue.length} chars`);
   assert.ok(longValue.endsWith("…"));
 
-  assert.ok(result.text.endsWith('Retrieve all: pi_ctx_search(queries: [...], source: "obj-result")'));
+  assert.ok(result.text.endsWith('Retrieve all: pi_ctx_get({ source: "obj-result" })'));
   assert.equal(result.compactedBytes, utf8Length(result.text));
   assert.ok(result.compactedBytes <= Math.floor(originalBytes / 4));
   assert.ok(result.compactedBytes <= 2048);
@@ -320,7 +320,7 @@ test("compactToolResultContent compacts an oversized JSON text block and keeps i
   assert.deepEqual(compactedBlock.cacheControl, { type: "ephemeral" });
   const text = compactedBlock.text ?? "";
   assert.ok(text.includes("JSON array (50 items)"));
-  assert.ok(text.includes("pi_ctx_search"));
+  assert.ok(text.includes("pi_ctx_get"));
   assert.ok(!text.includes("zq42needle"));
   assert.ok(utf8Length(text) < 3000);
   assert.ok(text.endsWith(RETRIEVE_FOR_SOURCE));

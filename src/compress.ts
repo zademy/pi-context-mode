@@ -181,7 +181,7 @@ function displayKey(key: string): string {
 
 function retrieveLine(source: string): string {
   const quoted = source.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-  return `Retrieve all: pi_ctx_search(queries: [...], source: "${quoted}")`;
+  return `Retrieve all: pi_ctx_get({ source: "${quoted}" })`;
 }
 
 // Walks code points only up to the preview limit so a single 5 MB object value

@@ -343,7 +343,7 @@ test("tool_result compacts an oversized JSON bash result and keeps the raw JSON 
   assert.equal(patch.content![0].type, "text");
   const text = patch.content![0].text ?? "";
   assert.ok(text.includes("JSON array (50 items)"));
-  assert.ok(text.includes("pi_ctx_search"));
+  assert.ok(text.includes("pi_ctx_get"));
   assert.ok(Buffer.byteLength(text, "utf8") < Buffer.byteLength(raw, "utf8"));
 
   const hits = runtime.env.store!.searchContent(["zq42needle"]);
