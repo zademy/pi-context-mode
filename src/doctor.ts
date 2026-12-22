@@ -13,6 +13,8 @@ export interface DoctorContext {
   runtimes: Record<string, string | null>;
   mcpConfigPath: string;
   dataDirWritable: boolean;
+  /** Bytes the store occupies on disk, when the caller measured it. */
+  storeBytes?: number;
 }
 
 const MCP_SERVER_KEY = "open-context-mode";
@@ -24,6 +26,21 @@ const MCP_SERVER_KEY = "open-context-mode";
  */
 export function runDoctor(ctx: DoctorContext): Check[] {
   return [sqliteCheck(ctx.db), dataDirCheck(ctx), runtimesCheck(ctx.runtimes), mcpConfigCheck(ctx.mcpConfigPath)];
+}
+
+/** Binary units with one decimal: `1536` → `1.5 KB`, `1234567` → `1.2 MB`. */
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return unit === 0 ? `${value} B` : `${value.toFixed(1)} ${units[unit]}`;
 }
 
 export function formatChecks(checks: Check[]): string {
@@ -50,13 +67,16 @@ function sqliteCheck(db: DoctorContext["db"]): Check {
 }
 
 function dataDirCheck(ctx: DoctorContext): Check {
-  return ctx.dataDirWritable
-    ? { name: "dataDir", status: "pass", message: `${ctx.config.dataDir} is writable` }
-    : {
-        name: "dataDir",
-        status: "fail",
-        message: `${ctx.config.dataDir} is not writable; check PI_CONTEXT_MODE_DIR and permissions`,
-      };
+  if (!ctx.dataDirWritable) {
+    return {
+      name: "dataDir",
+      status: "fail",
+      message: `${ctx.config.dataDir} is not writable; check PI_CONTEXT_MODE_DIR and permissions`,
+    };
+  }
+  const size =
+    typeof ctx.storeBytes === "number" && ctx.storeBytes > 0 ? ` (store: ${formatBytes(ctx.storeBytes)} on disk)` : "";
+  return { name: "dataDir", status: "pass", message: `${ctx.config.dataDir} is writable${size}` };
 }
 
 function runtimesCheck(runtimes: Record<string, string | null>): Check {

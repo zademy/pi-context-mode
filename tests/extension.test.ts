@@ -685,3 +685,46 @@ test("schemas.ts exports a schema for every pi_ctx tool and loads under the host
     assert.notEqual(schemas[name], null, `${name} needs a schema`);
   }
 });
+
+test("opening a session prunes content and events older than retentionDays", async (t) => {
+  const DAY_MS = 86_400_000;
+  const runtime = await makeRuntime(t, { retentionDays: 30 });
+  await runtime.open("s1");
+  const db = runtime.env.db!;
+  const now = Date.now();
+  const projectDir = runtime.env.projectDir;
+  db.prepare("INSERT OR IGNORE INTO projects (dir) VALUES (?)").run(projectDir);
+  const project = db.prepare("SELECT id FROM projects WHERE dir = ?").get(projectDir) as { id: number };
+  const projectId = Number(project.id);
+  const content = db.prepare(
+    "INSERT INTO content (project_id, source, chunk_index, text, bytes, created_at) VALUES (?, ?, 0, ?, 10, ?)",
+  );
+  content.run(projectId, "old", "oldword lives here", now - 40 * DAY_MS);
+  content.run(projectId, "new", "newword lives here", now - 5 * DAY_MS);
+  const event = db.prepare(
+    "INSERT INTO events (project_id, session_id, kind, text, source, tool, ok, ts) VALUES (?, 's1', 'prompt', ?, 'user', NULL, NULL, ?)",
+  );
+  event.run(projectId, "an old prompt", now - 40 * DAY_MS);
+  event.run(projectId, "a new prompt", now - 5 * DAY_MS);
+  // The first open already recorded a prune; rewind it so the next open runs again.
+  db.prepare("UPDATE meta SET value = '0' WHERE key = 'last_prune_at'").run();
+
+  await runtime.open("s2");
+
+  assert.deepEqual(runtime.env.store!.searchContent(["oldword"]), []);
+  assert.equal(runtime.env.store!.searchContent(["newword"]).length, 1);
+  assert.equal(runtime.env.sessions!.timeline({ session: "s1" }).length, 1);
+});
+
+test("a failing prune never blocks opening the store", async (t) => {
+  const runtime = await makeRuntime(t, { retentionDays: 30 });
+  await runtime.open("s1");
+  // A damaged housekeeping table makes the next prune fail inside its transaction.
+  runtime.env.db!.exec("DROP TABLE meta");
+
+  await runtime.open("s2");
+
+  assert.ok(runtime.env.store, "the store stays available");
+  assert.ok(runtime.env.sessions);
+  assert.equal(runtime.env.store!.index("notes", "still usable").source, "notes");
+});

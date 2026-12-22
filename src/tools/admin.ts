@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { detectRuntimes } from "../sandbox.ts";
 import { formatChecks, runDoctor as runDoctorChecks } from "../doctor.ts";
+import { storeBytes } from "../retention.ts";
 import type { ToolEnv, ToolResult } from "../types.ts";
 import { errorMessage, MISSING_STORE_MESSAGE, toolError } from "./execute.ts";
 
@@ -29,6 +30,8 @@ export async function runStats(env: ToolEnv): Promise<ToolResult> {
         `sources: ${stats.sources}`,
         `events: ${stats.events}`,
         `sessions: ${sessions}`,
+        `storeBytes: ${storeBytes(env.config.dataDir)}`,
+        `retentionDays: ${env.config.retentionDays}`,
         `dataDir: ${env.config.dataDir}`,
       ].join("\n"),
     };
@@ -45,6 +48,7 @@ export async function runDoctor(env: ToolEnv): Promise<ToolResult> {
       runtimes: env.runtimes ?? detectRuntimes(),
       mcpConfigPath: env.mcpConfigPath ?? defaultMcpConfigPath(),
       dataDirWritable: isDirWritable(env.config.dataDir),
+      storeBytes: storeBytes(env.config.dataDir),
     });
     return { text: formatChecks(checks) };
   } catch (err) {

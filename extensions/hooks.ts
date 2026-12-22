@@ -6,6 +6,7 @@ import { compactToolResultContent, type ToolResultBlock } from "../src/compress.
 import { openDb, type Db } from "../src/db.ts";
 import { failSafe } from "../src/failsafe.ts";
 import { routingText } from "../src/prompt.ts";
+import { pruneStore } from "../src/retention.ts";
 import { evaluateToolCall } from "../src/routing.ts";
 import { SessionLog } from "../src/session.ts";
 import { ContentStore } from "../src/store.ts";
@@ -99,6 +100,26 @@ export class PiRuntime {
     this.env.db = this.db;
     this.env.store = new ContentStore(this.db, this.env.projectDir);
     this.env.sessions = new SessionLog(this.db, this.env.projectDir);
+    await this.prune();
+  }
+
+  /** Retention runs once per session start, in a fail-safe of its own. */
+  private async prune(): Promise<void> {
+    const db = this.db;
+    if (db === null) {
+      return;
+    }
+    try {
+      await pruneStore(db, {
+        cacheDir: join(this.env.config.dataDir, "cache"),
+        retentionDays: this.env.config.retentionDays,
+      });
+    } catch (err) {
+      if (process.env.PI_CONTEXT_MODE_DEBUG === "1") {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[pi-context-mode] prune failed: ${message}\n`);
+      }
+    }
   }
 
   close(): void {

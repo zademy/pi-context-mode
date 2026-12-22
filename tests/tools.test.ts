@@ -611,6 +611,8 @@ test("runStats reports chunks, events, sessions and dataDir", async (t) => {
   assert.match(result.text, /sources: 1/);
   assert.match(result.text, /events: 1/);
   assert.match(result.text, /sessions: 1/);
+  assert.match(result.text, /^storeBytes: [1-9]\d*$/m, "stats must report the store size on disk");
+  assert.match(result.text, /^retentionDays: 30$/m);
   assert.ok(result.text.includes(env.config.dataDir), result.text);
 });
 
