@@ -148,6 +148,14 @@ bash scripts/live-check.sh
    entry. If an old `open-context-mode` entry exists, remove it by hand as in
    step 1.
 
+## For maintainers
+
+Releases reach npm through the `Release` workflow once `Tests` passes on
+`main`. It needs the repository secret `NPM_TOKEN`; see the *Releases* section
+of [CONTRIBUTING.adoc](https://github.com/zademy/pi-context-mode/blob/main/CONTRIBUTING.adoc).
+If `pi install` keeps serving an old version, that secret is the first thing
+to check.
+
 To disable the extension temporarily without uninstalling, set
 `PI_CONTEXT_MODE_DISABLED=1` in the environment that starts Pi, or set
 `"enabled": false` in `<data dir>/config.json` (`~/.pi/agent/pi-context-mode/config.json`).

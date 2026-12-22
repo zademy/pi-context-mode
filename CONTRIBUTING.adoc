@@ -144,6 +144,25 @@ scripts/          Live check and documentation tooling
 docs/             Installation guide and design notes
 ----
 
+== Releases
+
+`main` is the release branch. Merging `develop` into `main` runs the `Tests` workflow and then the `Release` workflow, which:
+
+. reads the version from `package.json`,
+. creates the GitHub release (`v<version>`) with the list of commits since the previous tag, and
+. publishes `@zademy/pi-context-mode@<version>` to npm with a provenance attestation, then checks that the version is visible on the registry.
+
+Publishing needs the repository secret `NPM_TOKEN`, an npm granular access token with publish permission for the `@zademy` scope:
+
+[source,bash]
+----
+gh secret set NPM_TOKEN
+----
+
+Without it the release job fails on purpose (`NPM_TOKEN missing`): the GitHub release would exist while `pi install` kept serving the previous version. Add the secret and re-run the workflow; the release and publish steps are both idempotent.
+
+Before merging to `main`, update `CHANGELOG.md` and the `version` field in `package.json` (https://semver.org/[SemVer]: a new tool or a behavior change is a minor bump). To publish by hand instead, run `npm publish --access public` from a clean checkout; npm asks for a one-time password.
+
 == Reporting Bugs and Requesting Features
 
 Search the existing https://github.com/zademy/pi-context-mode/issues[GitHub Issues] before opening a new one. Include:
