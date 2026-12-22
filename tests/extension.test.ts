@@ -136,7 +136,7 @@ test("entry with enabled: false in config.json registers nothing", async (t) => 
   assert.equal(pi.handlers.size, 0);
 });
 
-test("enabled entry registers the nine pi_ctx_* tools and the two pi-ctx-* commands", async (t) => {
+test("enabled entry registers the ten pi_ctx_* tools and the two pi-ctx-* commands", async (t) => {
   const dirs = makeEntryDirs(t);
   setEnv(t, {
     PI_CONTEXT_MODE_DISABLED: undefined,
@@ -149,7 +149,7 @@ test("enabled entry registers the nine pi_ctx_* tools and the two pi-ctx-* comma
   entry(pi as unknown as ExtensionAPI);
 
   assert.deepEqual([...pi.tools.keys()].sort(), [...TOOL_NAMES].sort());
-  assert.equal(pi.tools.size, 9);
+  assert.equal(pi.tools.size, 10);
   assert.deepEqual([...pi.commands.keys()].sort(), ["pi-ctx-doctor", "pi-ctx-stats"]);
   for (const name of TOOL_NAMES) {
     const tool = pi.tools.get(name);
@@ -227,6 +227,11 @@ test("entry tools and commands use the session env with the store opened lazily 
   assert.equal(found.details?.ok, true, resultText(found));
   assert.equal(found.isError, false);
   assert.match(resultText(found), /notes/);
+
+  const got = await pi.tools.get("pi_ctx_get")!.execute("call-3", { source: "notes" });
+  assert.equal(got.details?.ok, true, resultText(got));
+  assert.equal(got.isError, false);
+  assert.match(resultText(got), /alpha beta gamma/);
 
   const ctx = pi.context();
   await pi.commands.get("pi-ctx-doctor")!.handler("", ctx);

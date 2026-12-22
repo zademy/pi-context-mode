@@ -8,13 +8,14 @@ const TOOL_NAMES = [
   "pi_ctx_batch_execute",
   "pi_ctx_index",
   "pi_ctx_search",
+  "pi_ctx_get",
   "pi_ctx_fetch_and_index",
   "pi_ctx_stats",
   "pi_ctx_doctor",
   "pi_ctx_purge",
 ];
 
-test("routingText includes all nine pi_ctx_* tool names", () => {
+test("routingText includes all ten pi_ctx_* tool names", () => {
   const text = routingText();
   for (const name of TOOL_NAMES) {
     assert.ok(text.includes(name), `missing ${name}`);

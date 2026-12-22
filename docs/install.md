@@ -106,7 +106,7 @@ ask the model to call `pi_ctx_doctor`.
 
 ## 4. Verify a normal session still works
 
-- The extension adds nine `pi_ctx_*` tools and the `/pi-ctx-doctor` and
+- The extension adds ten `pi_ctx_*` tools and the `/pi-ctx-doctor` and
   `/pi-ctx-stats` commands; it never registers built-in names such as `bash`
   or `read`.
 - Your other extensions in `settings.json` are untouched. `tool_result` and

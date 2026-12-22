@@ -12,7 +12,7 @@
 [![License](https://img.shields.io/badge/license-MIT-f4c430?style=flat-square)](https://github.com/zademy/pi-context-mode/blob/main/LICENSE)
 
 <p align="center">
-  <img src="docs/images/pi-context-mode-hero.png" alt="pi-context-mode for Pi: nine native pi_ctx_* tools, zero MCP, SQLite + FTS5" width="100%" />
+  <img src="docs/images/pi-context-mode-hero.png" alt="pi-context-mode for Pi: ten native pi_ctx_* tools, zero MCP, SQLite + FTS5" width="100%" />
 </p>
 
 [What it does](#what-it-does) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Compatibility](#compatibility-and-non-interference) · [Development](#development)
@@ -21,15 +21,15 @@
 
 ---
 
-`pi-context-mode` registers nine `pi_ctx_*` tools, the `/pi-ctx-doctor` and `/pi-ctx-stats` commands, and native Pi hooks that block oversized reads and downloads, compact large JSON results into SQLite, and keep a small session summary across compaction.
+`pi-context-mode` registers ten `pi_ctx_*` tools, the `/pi-ctx-doctor` and `/pi-ctx-stats` commands, and native Pi hooks that block oversized reads and downloads, compact large JSON results into SQLite, and keep a small session summary across compaction.
 
 It is written from scratch for Pi: **it does not use MCP**, **it has zero runtime npm dependencies**, and **it needs no build step**. It runs inside the Pi process and uses `node:sqlite` with FTS5 when available. The tests run directly on Node.js 22.19+ (TypeScript type stripping).
 
 ## What it does
 
-- **Nine native tools** (`pi_ctx_*`) for running code, reading project files without printing them, running commands in batches, indexing text, searching indexed content and session events, fetching pages as markdown, viewing statistics, checking health, and purging data.
+- **Ten native tools** (`pi_ctx_*`) for running code, reading project files without printing them, running commands in batches, indexing text, searching indexed content and session events, reading stored content back in full, fetching pages as markdown, viewing statistics, checking health, and purging data.
 - **Tool call routing** (the `tool_call` hook): blocks `bash` commands that run `curl` or `wget` and would dump raw page bytes (unless they write to a file with `-o` or `-O`), inline scripts containing `fetch()` or `requests.`, and an unbounded `read` on files larger than 1 MB. The block message names the recommended `pi_ctx_*` alternative. Only `bash` and `read` are blocked; `pi_ctx_*` and all other tools always pass.
-- **Result compaction** (the `tool_result` hook): a JSON array or object larger than `compressThresholdBytes` is replaced, before the model sees it, with a count/key summary, a short preview, and a retrieval line pointing to `pi_ctx_get`. The raw output is indexed under `res:<tool>:<epoch>`. Non-JSON text, images, invalid JSON, binaries, and small results pass through unchanged.
+- **Result compaction** (the `tool_result` hook): a JSON array or object larger than `compressThresholdBytes` is replaced, before the model sees it, with a count/key summary, a short preview, and a retrieval line pointing to `pi_ctx_get`, which reads the stored original back in full. The raw output is indexed under `res:<tool>:<epoch>`. Non-JSON text, images, invalid JSON, binaries, and small results pass through unchanged.
 - **Prompt section** (the `before_agent_start` hook): adds the routing rules at `systemPromptOptions.sections["pi-context-mode"]`. Pi compares sections against the previous prompt, so the cache prefix stays intact and other extensions' sections are untouched.
 - **Session memory** (the `message_end`, `tool_result`, `session_before_compact`, and `session_compact` hooks): stores prompts, bash commands, edited files, tool errors, and compaction markers in SQLite, all searchable with `pi_ctx_search`, including across sessions in the same project. Compaction is observed, never replaced: in `session_compact` the extension injects a short "what was in progress" summary with `pi.sendMessage` (`deliverAs: "nextTurn"`, `display: false`) alongside Pi's own summary.
 - **Fail-safe behavior**: every hook and every tool `execute` is wrapped. An internal error degrades to doing nothing (or to a readable tool error) and never breaks a turn. With `PI_CONTEXT_MODE_DEBUG=1`, fail-safe errors are written to stderr.
@@ -76,7 +76,7 @@ Restart Pi or run `/reload` after changing the configuration. This extension nev
 
 ## Tools
 
-The nine tools are registered as native Pi tools (`pi.registerTool`). None of them shadows a built-in name.
+The ten tools are registered as native Pi tools (`pi.registerTool`). None of them shadows a built-in name.
 
 | Tool | Parameters | What it does |
 |---|---|---|
@@ -85,6 +85,7 @@ The nine tools are registered as native Pi tools (`pi.registerTool`). None of th
 | `pi_ctx_batch_execute` | `commands` (strings or `{ label?, command }`), optional `queries`, `concurrency` | Runs labeled shell commands in parallel (each subject to the same routing rules), indexes every non-empty output, truncates the visible output, and answers `queries` in the same call. |
 | `pi_ctx_index` | `content`, optional `source` | Splits markdown or plain text into chunks and indexes them in the FTS5 store under `source` (default `index:<epoch>`). Reusing a `source` appends chunks and can duplicate content; use a new source to separate or replace content. |
 | `pi_ctx_search` | `queries` (string or array), optional `source`, `sort` (`relevance`\|`timeline`), `session` (`current` or an id), `mode` (`and`\|`or`) | Unified search over indexed content and captured session events. One hit per line, with events labeled by session and date. |
+| `pi_ctx_get` | `source`, optional `chunk_index` | Reads back the full stored text of a source: all chunks in order, or only `chunk_index` (0-based). Output is truncated to `maxOutputBytes`; when that happens the result says how to page through the chunks. This is the retrieval path for compacted results. |
 | `pi_ctx_fetch_and_index` | `url` or `requests` (`{ url, source? }[]`), optional `source`, `ttl`, `concurrency` | Fetches pages, converts HTML to markdown (hand-written, zero dependencies), caches by URL for `ttl` hours (default `fetchTtlHours`), indexes the full text, and returns a short preview per `source`. |
 | `pi_ctx_stats` | none | Reports chunks, bytes, sources, events, sessions, and the data directory. |
 | `pi_ctx_doctor` | none | Read-only checks: a `node:sqlite` ping, data directory writability, detected runtimes, and a warning if a leftover `mcpServers["open-context-mode"]` entry exists in `mcp.json`. Never modifies `mcp.json`. |

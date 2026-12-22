@@ -16,7 +16,7 @@ const batchCommand = Type.Union([
   }),
 ]);
 
-/** Parameter schemas for the nine `pi_ctx_*` tools, matching the Task 8 runner args. */
+/** Parameter schemas for the ten `pi_ctx_*` tools, matching their runner args. */
 export const TOOL_SCHEMAS: Record<ToolName, TSchema> = {
   pi_ctx_execute: Type.Object({
     language: language,
@@ -43,6 +43,14 @@ export const TOOL_SCHEMAS: Record<ToolName, TSchema> = {
     sort: Type.Optional(Type.Union([Type.Literal("relevance"), Type.Literal("timeline")])),
     session: Type.Optional(Type.String({ description: '"current" or a session id' })),
     mode: Type.Optional(Type.Union([Type.Literal("and"), Type.Literal("or")])),
+  }),
+  pi_ctx_get: Type.Object({
+    source: Type.String({
+      description: "Source name from a compacted result, pi_ctx_execute, pi_ctx_index or pi_ctx_search",
+    }),
+    chunk_index: Type.Optional(
+      Type.Number({ description: "Read only this 0-based chunk; omit to read the whole source" }),
+    ),
   }),
   pi_ctx_fetch_and_index: Type.Object({
     url: Type.Optional(Type.String({ description: "Single URL to fetch" })),
