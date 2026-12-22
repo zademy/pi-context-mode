@@ -106,6 +106,7 @@ export class PiRuntime {
         this.env.sessions = null;
         this.env.storeError = err instanceof Error ? err.message : String(err);
         this.logger.error("store", err, { dataDir });
+        await this.logger.flush();
         return;
       }
       if (opened === null) {
@@ -114,6 +115,7 @@ export class PiRuntime {
         this.env.sessions = null;
         this.env.storeError = null;
         this.logger.warn("store", "node:sqlite is unavailable in this Node build; store-backed tools are disabled");
+        await this.logger.flush();
         return;
       }
       this.db = opened;
@@ -123,6 +125,9 @@ export class PiRuntime {
     this.env.store = new ContentStore(this.db, this.env.projectDir);
     this.env.sessions = new SessionLog(this.db, this.env.projectDir);
     await this.maintain();
+    // Startup diagnostics reach the disk before any tool or doctor call can
+    // read the folder, so the day log never lags behind what just happened.
+    await this.logger.flush();
   }
 
   /** Wait until every log entry handed over so far is on disk. */
