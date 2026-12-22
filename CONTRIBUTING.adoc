@@ -54,6 +54,7 @@ Use a descriptive branch name with a prefix:
 . Make focused commits that follow the https://www.conventionalcommits.org/[Conventional Commits] format.
 . Add or update tests for every behavior change. A bug fix should include a test that fails before the fix.
 . Keep changes small and scoped. Update the README, `docs/install.md`, or `CHANGELOG.md` when behavior or configuration changes.
+. README images are generated, never edited by hand: the hero comes from `docs/images/pi-context-mode-hero.html` through `scripts/render-hero.mjs`, and the architecture animation from `docs/images/pi-context-mode-flow.d2` through `scripts/render-flow.sh` (needs `d2` v0.12+ and `ffmpeg`).
 . Run `npm run typecheck` and `npm test` before pushing. Both must pass.
 
 === Commit Messages
@@ -140,7 +141,7 @@ src/tools/        Tool runners behind the pi_ctx_* registrations
 tests/            node:test suite, host stub, and live-check extension
 tests/live/       Coexistence extension used by the live check
 types/            Type-only stand-in for the Pi host API members the extension uses
-scripts/          Live check and documentation tooling
+scripts/          Live check and README image rendering
 docs/             Installation guide and design notes
 ----
 

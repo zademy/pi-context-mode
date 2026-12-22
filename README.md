@@ -15,7 +15,7 @@
   <img src="docs/images/pi-context-mode-hero.png" alt="pi-context-mode for Pi: ten native pi_ctx_* tools, zero MCP, SQLite + FTS5" width="100%" />
 </p>
 
-[What it does](#what-it-does) · [Install](#install) · [Tools](#tools) · [Configuration](#configuration) · [Compatibility](#compatibility-and-non-interference) · [Development](#development)
+[What it does](#what-it-does) · [Install](#install) · [Tools](#tools) · [How it works](#how-it-works) · [Configuration](#configuration) · [Compatibility](#compatibility-and-non-interference) · [Development](#development)
 
 </div>
 
@@ -105,6 +105,22 @@ URLs passed to `pi_ctx_fetch_and_index` are supplied by the caller; the expected
 | `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, the store size on disk, the retention window, and the data directory. |
 
 There is no slash command to purge; `pi_ctx_purge` remains model-only with its `confirm: true` guard.
+
+## How it works
+
+One tool call, seen from both ends. The animation walks through a turn, and the list below repeats each step.
+
+![Architecture of pi-context-mode inside Pi: a tool call flows from the model through the tool_call hook, the tools and the tool_result hook into the store, and back to the model as a short summary](docs/images/pi-context-mode-flow.gif)
+
+1. **Tool call.** The model asks for a tool; the `tool_call` hook sees every call first.
+2. **Routing.** Allowed calls run; risky ones get a redirect, never an error.
+3. **`pi_ctx_*` tools.** Code runs in a sandbox; pages become markdown.
+4. **Tool result.** Every result passes the `tool_result` hook before the model sees it.
+5. **Stored, not sent.** Large output goes to SQLite; the model gets a summary and a pointer.
+6. **Read back on demand.** The model pages through it with `pi_ctx_get`, or searches it.
+7. **Kept healthy.** Failures never break a turn; they go to the day log. Old rows are pruned.
+
+[Still image](docs/images/pi-context-mode-flow.png) · [D2 source](docs/images/pi-context-mode-flow.d2) · regenerate with `bash scripts/render-flow.sh`
 
 ## Configuration
 

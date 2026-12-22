@@ -1,0 +1,301 @@
+vars: {
+  d2-config: {
+    layout-engine: tala
+    theme: "Neutral Default"
+    animate-interval: 2800ms
+    animate-duration: 900ms
+    title: "pi-context-mode architecture"
+    description: "Pi hosts the model, its built-in tools and the pi-context-mode extension. The tool_call hook routes every call, the pi_ctx_* tools run code, fetch pages and read the store, the tool_result hook stores large results in SQLite before the model sees them, and a day log records failures without ever breaking a turn."
+  }
+}
+
+direction: right
+
+# The opening board is the overview: the extension sits dimmed inside Pi and
+# only the model is lit. Each step then lights its own path and dims what the
+# previous one lit, so a handful of objects change per board (never a mass
+# change, which the motion lint rejects as crowded).
+*.style.opacity: 0.5
+*.style.font-size: 21
+model.style.opacity: 1
+
+classes: {
+  hook: {
+    style.fill: "#eeeafb"
+    style.stroke: "#6d4aff"
+    style.stroke-width: 3
+  }
+  part: {
+    style.fill: "#ffffff"
+    style.stroke: "#8f8aa8"
+  }
+}
+
+model: "Model" {
+  shape: person
+  style.fill: "#ffffff"
+}
+
+web: "Web" {
+  shape: cloud
+  style.fill: "#f6f5fa"
+  style.stroke: "#8f8aa8"
+}
+
+pi: "Pi" {
+  style.fill: "#ffffff"
+  style.stroke: "#9a94b8"
+  style.stroke-dash: 3
+
+  builtin: "Built-in tools\nbash · read" {
+    class: part
+  }
+
+  ext: "pi-context-mode" {
+    style.fill: "#eeeafb"
+    style.stroke: "#6d4aff"
+    style.stroke-width: 2
+
+    route: "tool_call hook" {
+      shape: diamond
+      class: hook
+    }
+    ctx: "pi_ctx_* tools" {
+      class: part
+    }
+    sandbox: "Sandbox\nsubprocess" {
+      class: part
+    }
+    fetch: "Fetch\nHTML → markdown" {
+      class: part
+    }
+    keep: "tool_result hook" {
+      shape: diamond
+      class: hook
+    }
+    store: "Store\nSQLite + FTS5" {
+      shape: cylinder
+      class: part
+    }
+    logs: "Day log" {
+      shape: page
+      class: part
+    }
+  }
+}
+
+# Icon streams are permanent on purpose: turning one on or off inside a step
+# makes TALA lay that board out again, so every shape would jump between
+# frames. Steps only add captions, traces and circles, which never move
+# anything.
+model -> pi.ext.route: "tool call" {
+  icon.style.animated: 2/s
+}
+pi.ext.route -> pi.builtin: "allow" {
+  icon.style.animated: 2/s
+}
+pi.ext.route -> pi.ext.ctx: "blocked → redirect" {
+  style.stroke-dash: 4
+}
+pi.builtin -> pi.ext.keep: "result" {
+  icon.style.animated: 2/s
+}
+pi.ext.ctx -> pi.ext.keep: "result" {
+  icon.style.animated: 2/s
+}
+pi.ext.keep -> pi.ext.store: "store whole" {
+  icon.style.animated: 2/s
+}
+pi.ext.keep -> model: "summary + pointer" {
+  style.stroke-dash: 4
+}
+model -> pi.ext.ctx: "pi_ctx_get · pi_ctx_search" {
+  style.stroke-dash: 4
+}
+pi.ext.ctx -> pi.ext.sandbox: "run code" {
+  icon.style.animated: 2/s
+}
+pi.ext.ctx -> pi.ext.fetch: "fetch page" {
+  icon.style.animated: 2/s
+}
+pi.ext.fetch -> web: "HTTPS"
+pi.ext.ctx -> pi.ext.store: "pages · hits"
+pi.ext.keep -> pi.ext.logs: "errors"
+
+(model -> pi.ext.route)[0].style.opacity: 0.5
+(model -> pi.ext.route)[0].style.stroke: "#b9b5cc"
+(pi.ext.route -> pi.builtin)[0].style.opacity: 0.5
+(pi.ext.route -> pi.builtin)[0].style.stroke: "#b9b5cc"
+(pi.ext.route -> pi.ext.ctx)[0].style.opacity: 0.5
+(pi.ext.route -> pi.ext.ctx)[0].style.stroke: "#b9b5cc"
+(pi.builtin -> pi.ext.keep)[0].style.opacity: 0.5
+(pi.builtin -> pi.ext.keep)[0].style.stroke: "#b9b5cc"
+(pi.ext.ctx -> pi.ext.keep)[0].style.opacity: 0.5
+(pi.ext.ctx -> pi.ext.keep)[0].style.stroke: "#b9b5cc"
+(pi.ext.keep -> pi.ext.store)[0].style.opacity: 0.5
+(pi.ext.keep -> pi.ext.store)[0].style.stroke: "#b9b5cc"
+(pi.ext.keep -> model)[0].style.opacity: 0.5
+(pi.ext.keep -> model)[0].style.stroke: "#b9b5cc"
+(model -> pi.ext.ctx)[0].style.opacity: 0.5
+(model -> pi.ext.ctx)[0].style.stroke: "#b9b5cc"
+(pi.ext.ctx -> pi.ext.sandbox)[0].style.opacity: 0.5
+(pi.ext.ctx -> pi.ext.sandbox)[0].style.stroke: "#b9b5cc"
+(pi.ext.ctx -> pi.ext.fetch)[0].style.opacity: 0.5
+(pi.ext.ctx -> pi.ext.fetch)[0].style.stroke: "#b9b5cc"
+(pi.ext.fetch -> web)[0].style.opacity: 0.5
+(pi.ext.fetch -> web)[0].style.stroke: "#b9b5cc"
+(pi.ext.ctx -> pi.ext.store)[0].style.opacity: 0.5
+(pi.ext.ctx -> pi.ext.store)[0].style.stroke: "#b9b5cc"
+(pi.ext.keep -> pi.ext.logs)[0].style.opacity: 0.5
+(pi.ext.keep -> pi.ext.logs)[0].style.stroke: "#b9b5cc"
+# The generic selector below warns as "unmatched" but it does apply, and the
+# horizontal layout depends on it: without it the labels grow and TALA stacks
+# the diagram vertically.
+(* -> *)[*].style.font-size: 17
+
+annotation: |md
+  **pi-context-mode inside Pi.** Follow one tool call through the extension.
+|
+
+steps: {
+  call: {
+    annotation: |md
+      **1. Tool call.** The model asks for a tool; the `tool_call` hook sees every call first.
+    |
+    model.style.opacity: 0.5
+    (model -> pi.ext.route)[0].style.opacity: 1
+    (model -> pi.ext.route)[0].style.stroke: "#d9480f"
+    pi.style.opacity: 1
+    pi.ext.route.style.opacity: 1
+    pi.ext.route.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+  allow: {
+    annotation: |md
+      **2. Routing.** Allowed calls run; risky ones get a redirect, never an error.
+    |
+    (model -> pi.ext.route)[0].style.stroke: "#b9b5cc"
+    (model -> pi.ext.route)[0].style.opacity: 0.5
+    pi.style.opacity: 0.5
+    pi.ext.route.style.opacity: 0.5
+    (pi.ext.route -> pi.builtin)[0].style.opacity: 1
+    (pi.ext.route -> pi.builtin)[0].style.stroke: "#d9480f"
+    (pi.ext.route -> pi.ext.ctx)[0].style.opacity: 1
+    (pi.ext.route -> pi.ext.ctx)[0].style.stroke: "#d9480f"
+    pi.builtin.style.opacity: 1
+    pi.ext.ctx.style.opacity: 1
+    pi.ext.route.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+  tools: {
+    annotation: |md
+      **3. pi_ctx_* tools.** Code runs in a sandbox; pages become markdown.
+    |
+    (pi.ext.route -> pi.builtin)[0].style.stroke: "#b9b5cc"
+    (pi.ext.route -> pi.builtin)[0].style.opacity: 0.5
+    (pi.ext.route -> pi.ext.ctx)[0].style.stroke: "#b9b5cc"
+    (pi.ext.route -> pi.ext.ctx)[0].style.opacity: 0.5
+    pi.builtin.style.opacity: 0.5
+    pi.ext.ctx.style.opacity: 0.5
+    (pi.ext.ctx -> pi.ext.sandbox)[0].style.opacity: 1
+    (pi.ext.ctx -> pi.ext.sandbox)[0].style.stroke: "#d9480f"
+    (pi.ext.ctx -> pi.ext.fetch)[0].style.opacity: 1
+    (pi.ext.ctx -> pi.ext.fetch)[0].style.stroke: "#d9480f"
+    (pi.ext.fetch -> web)[0].style.opacity: 1
+    (pi.ext.fetch -> web)[0].style.stroke: "#d9480f"
+    pi.ext.sandbox.style.opacity: 1
+    pi.ext.fetch.style.opacity: 1
+    web.style.opacity: 1
+    pi.ext.ctx.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+  result: {
+    annotation: |md
+      **4. Tool result.** Every result passes the `tool_result` hook before the model sees it.
+    |
+    (pi.ext.ctx -> pi.ext.sandbox)[0].style.stroke: "#b9b5cc"
+    (pi.ext.ctx -> pi.ext.sandbox)[0].style.opacity: 0.5
+    (pi.ext.ctx -> pi.ext.fetch)[0].style.stroke: "#b9b5cc"
+    (pi.ext.ctx -> pi.ext.fetch)[0].style.opacity: 0.5
+    (pi.ext.fetch -> web)[0].style.stroke: "#b9b5cc"
+    (pi.ext.fetch -> web)[0].style.opacity: 0.5
+    web.style.opacity: 0.5
+    pi.ext.sandbox.style.opacity: 0.5
+    pi.ext.fetch.style.opacity: 0.5
+    (pi.builtin -> pi.ext.keep)[0].style.opacity: 1
+    (pi.builtin -> pi.ext.keep)[0].style.stroke: "#d9480f"
+    (pi.ext.ctx -> pi.ext.keep)[0].style.opacity: 1
+    (pi.ext.ctx -> pi.ext.keep)[0].style.stroke: "#d9480f"
+    pi.builtin.style.opacity: 1
+    pi.ext.keep.style.opacity: 1
+    pi.ext.keep.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+  store_it: {
+    annotation: |md
+      **5. Stored, not sent.** Large output goes to SQLite; the model gets a summary and a pointer.
+    |
+    (pi.builtin -> pi.ext.keep)[0].style.stroke: "#b9b5cc"
+    (pi.builtin -> pi.ext.keep)[0].style.opacity: 0.5
+    (pi.ext.ctx -> pi.ext.keep)[0].style.stroke: "#b9b5cc"
+    (pi.ext.ctx -> pi.ext.keep)[0].style.opacity: 0.5
+    pi.builtin.style.opacity: 0.5
+    pi.ext.keep.style.opacity: 0.5
+    (pi.ext.keep -> pi.ext.store)[0].style.opacity: 1
+    (pi.ext.keep -> pi.ext.store)[0].style.stroke: "#d9480f"
+    (pi.ext.keep -> model)[0].style.opacity: 1
+    (pi.ext.keep -> model)[0].style.stroke: "#d9480f"
+    model.style.opacity: 1
+    pi.ext.store.style.opacity: 1
+    pi.ext.store.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+  retrieve: {
+    annotation: |md
+      **6. Read back on demand.** The model pages through it with `pi_ctx_get`, or searches it.
+    |
+    (pi.ext.keep -> pi.ext.store)[0].style.stroke: "#b9b5cc"
+    (pi.ext.keep -> pi.ext.store)[0].style.opacity: 0.5
+    (pi.ext.keep -> model)[0].style.stroke: "#b9b5cc"
+    (pi.ext.keep -> model)[0].style.opacity: 0.5
+    model.style.opacity: 0.5
+    pi.ext.store.style.opacity: 0.5
+    (model -> pi.ext.ctx)[0].style.opacity: 1
+    (model -> pi.ext.ctx)[0].style.stroke: "#d9480f"
+    (pi.ext.ctx -> pi.ext.store)[0].style.opacity: 1
+    (pi.ext.ctx -> pi.ext.store)[0].style.stroke: "#d9480f"
+    pi.ext.ctx.style.opacity: 1
+    pi.ext.store.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+  housekeeping: {
+    annotation: |md
+      **7. Kept healthy.** Failures never break a turn; they go to the day log. Old rows are pruned.
+    |
+    (model -> pi.ext.ctx)[0].style.stroke: "#b9b5cc"
+    (model -> pi.ext.ctx)[0].style.opacity: 0.5
+    (pi.ext.ctx -> pi.ext.store)[0].style.stroke: "#b9b5cc"
+    (pi.ext.ctx -> pi.ext.store)[0].style.opacity: 0.5
+    pi.ext.ctx.style.opacity: 0.5
+    (pi.ext.keep -> pi.ext.logs)[0].style.opacity: 1
+    (pi.ext.keep -> pi.ext.logs)[0].style.stroke: "#d9480f"
+    pi.ext.keep.style.opacity: 1
+    pi.ext.logs.style.opacity: 1
+    pi.ext.logs.annotation: {
+      shape: circle
+      style.stroke: "#d9480f"
+    }
+  }
+}
