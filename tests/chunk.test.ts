@@ -145,3 +145,15 @@ test("hardSplit returns short text as a single piece and empty text as nothing",
   assert.deepEqual(hardSplit("short", 2000), ["short"]);
   assert.deepEqual(hardSplit("", 2000), []);
 });
+
+test("hardSplit stays linear on separator-free text", () => {
+  // The backward separator search must be bounded to the window: scanning the
+  // whole prefix per piece makes a 5 MB tool result take half a minute to index.
+  const text = "x".repeat(1_000_000);
+  const started = performance.now();
+  const pieces = hardSplit(text, 2000);
+  const elapsed = performance.now() - started;
+  assert.equal(pieces.length, 500);
+  assert.equal(pieces.join(""), text);
+  assert.ok(elapsed < 500, `hardSplit took ${elapsed.toFixed(0)} ms for 1 MB`);
+});

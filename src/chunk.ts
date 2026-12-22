@@ -46,14 +46,17 @@ export function hardSplit(text: string, maxChars: number): string[] {
 
 function preferredCut(text: string, start: number, end: number, limit: number): number {
   const lowest = start + Math.max(1, Math.floor(limit / 2));
+  // Search inside the window only. A backward search from `end` over the whole
+  // prefix finds nothing in separator-free text and makes the split quadratic.
+  const window = text.slice(lowest, end);
   let separatorAt = -1;
   for (const separator of SPLIT_SEPARATORS) {
-    const at = text.lastIndexOf(separator, end - 1);
-    if (at >= lowest && at > separatorAt) {
+    const at = window.lastIndexOf(separator);
+    if (at > separatorAt) {
       separatorAt = at;
     }
   }
-  let cut = separatorAt === -1 ? end : separatorAt + 1;
+  let cut = separatorAt === -1 ? end : lowest + separatorAt + 1;
   if (isHighSurrogate(text.charCodeAt(cut - 1))) {
     cut -= 1;
   }
