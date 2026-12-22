@@ -121,7 +121,12 @@ export async function runFetch(args: FetchArgs, env: ToolEnv, signal?: AbortSign
       async (request): Promise<FetchOutcome> => {
         const source = request.source ?? `fetch:${request.url}`;
         try {
-          const fetched = await fetchAndExtract(request.url, { cacheDir, ttlHours, signal });
+          const fetched = await fetchAndExtract(request.url, {
+            cacheDir,
+            ttlHours,
+            signal,
+            maxBytes: env.config.maxFetchBytes,
+          });
           store.index(source, fetched.markdown);
           return {
             source,

@@ -7,6 +7,8 @@ export interface FetchAndExtractOptions {
   ttlHours: number;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
+  /** Largest response body read into memory; default 5 MiB. */
+  maxBytes?: number;
 }
 
 export interface FetchAndExtractResult {
@@ -30,6 +32,7 @@ type HtmlToken =
   | { type: "end"; name: string };
 
 const FETCH_TIMEOUT_MS = 20_000;
+const DEFAULT_MAX_FETCH_BYTES = 5_242_880;
 const USER_AGENT = "pi-context-mode";
 const HOUR_MS = 3_600_000;
 const RAW_TEXT_TAGS = new Set(["script", "style", "noscript", "title"]);
@@ -89,6 +92,10 @@ export async function fetchAndExtract(
   opts: FetchAndExtractOptions,
 ): Promise<FetchAndExtractResult> {
   const { cacheDir, ttlHours, fetchImpl = fetch, signal } = opts;
+  const maxBytes =
+    typeof opts.maxBytes === "number" && Number.isFinite(opts.maxBytes) && opts.maxBytes > 0
+      ? Math.floor(opts.maxBytes)
+      : DEFAULT_MAX_FETCH_BYTES;
   const cacheFile = join(cacheDir, sha256(url) + ".json");
   const ttlMs = ttlHours > 0 ? ttlHours * HOUR_MS : 0;
 
@@ -115,7 +122,7 @@ export async function fetchAndExtract(
     throw new Error(`fetch failed for ${url}: HTTP ${response.status}${statusText}`);
   }
 
-  const body = await response.text();
+  const body = await readBody(response, maxBytes, url);
   const contentType = response.headers.get("content-type") ?? "";
   const { markdown, title } = extract(body, contentType);
   await writeCache(cacheDir, cacheFile, { url, fetchedAt: Date.now(), markdown, title });
@@ -127,6 +134,47 @@ export async function fetchAndExtract(
     cached: false,
     bytes: Buffer.byteLength(markdown, "utf8"),
   };
+}
+
+/**
+ * Read a response body as UTF-8 without ever holding more than `maxBytes` of
+ * it: a declared Content-Length above the limit fails before a byte is read,
+ * and a streamed body is cancelled the moment it crosses the limit.
+ */
+async function readBody(response: Response, maxBytes: number, url: string): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new Error(tooLargeMessage(url, maxBytes));
+  }
+  const reader = response.body?.getReader();
+  if (reader === undefined) {
+    return "";
+  }
+  const decoder = new TextDecoder("utf-8");
+  let text = "";
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new Error(tooLargeMessage(url, maxBytes));
+      }
+      // Streaming decode keeps a character split across chunks intact.
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return text + decoder.decode();
+}
+
+function tooLargeMessage(url: string, maxBytes: number): string {
+  return `response from ${url} exceeds maxFetchBytes (${maxBytes} bytes)`;
 }
 
 export function htmlToMarkdown(html: string): string {

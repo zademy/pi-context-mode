@@ -306,3 +306,104 @@ test("fetchAndExtract returns a null title when the document has none", async (t
   assert.equal(result.title, null);
   assert.equal(result.markdown, "just text");
 });
+
+test("a Content-Length above maxBytes rejects before the body is read", async (t) => {
+  const cacheDir = await tempDir(t);
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(new TextEncoder().encode("x".repeat(1000)));
+    },
+  });
+  let readStarted = false;
+  const fetchImpl = stubFetch(() => {
+    const response = new Response(body, {
+      status: 200,
+      headers: { "content-type": "text/html", "content-length": String(10 * 1024 * 1024) },
+    });
+    // A ReadableStream prefetches on construction, so watch the reader instead
+    // of `pull` to know whether the body was actually read.
+    const stream = response.body as ReadableStream<Uint8Array>;
+    Object.defineProperty(response, "body", {
+      value: {
+        getReader() {
+          readStarted = true;
+          return stream.getReader();
+        },
+      },
+    });
+    return response;
+  });
+
+  await assert.rejects(
+    fetchAndExtract(FIXTURE_URL, { cacheDir, ttlHours: 24, fetchImpl, maxBytes: 65536 }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /exceeds maxFetchBytes/);
+      assert.ok(err.message.includes(FIXTURE_URL));
+      return true;
+    },
+  );
+  assert.equal(readStarted, false, "the body must not be read when Content-Length already exceeds the limit");
+  assert.deepEqual(await readdir(cacheDir), []);
+});
+
+test("a streamed body above maxBytes rejects and cancels the stream", async (t) => {
+  const cacheDir = await tempDir(t);
+  let cancelled = false;
+  const chunk = new TextEncoder().encode("y".repeat(8192));
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const fetchImpl = stubFetch(
+    () => new Response(body, { status: 200, headers: { "content-type": "text/html" } }),
+  );
+
+  await assert.rejects(
+    fetchAndExtract(FIXTURE_URL, { cacheDir, ttlHours: 24, fetchImpl, maxBytes: 65536 }),
+    /exceeds maxFetchBytes/,
+  );
+  assert.equal(cancelled, true, "the reader must be cancelled as soon as the limit is crossed");
+  assert.deepEqual(await readdir(cacheDir), []);
+});
+
+test("a body just under maxBytes passes unchanged", async (t) => {
+  const cacheDir = await tempDir(t);
+  const text = `<p>${"z".repeat(60000)}</p>`;
+  const result = await fetchAndExtract(FIXTURE_URL, {
+    cacheDir,
+    ttlHours: 24,
+    fetchImpl: stubFetch(() => htmlResponse(text)),
+    maxBytes: 65536,
+  });
+  assert.equal(result.markdown, "z".repeat(60000));
+  assert.equal(result.bytes, 60000);
+});
+
+test("a multi-byte character split across stream chunks decodes correctly", async (t) => {
+  const cacheDir = await tempDir(t);
+  const encoded = new TextEncoder().encode("<p>café 😀 done</p>");
+  // Cut after the lead byte of the 2-byte "é" and inside the 4-byte emoji.
+  const firstCut = encoded.indexOf(0xc3) + 1;
+  const secondCut = encoded.indexOf(0xf0) + 2;
+  const parts = [encoded.slice(0, firstCut), encoded.slice(firstCut, secondCut), encoded.slice(secondCut)];
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const part of parts) controller.enqueue(part);
+      controller.close();
+    },
+  });
+  const result = await fetchAndExtract(FIXTURE_URL, {
+    cacheDir,
+    ttlHours: 0,
+    fetchImpl: stubFetch(
+      () => new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } }),
+    ),
+    maxBytes: 65536,
+  });
+  assert.equal(result.markdown, "café 😀 done");
+});

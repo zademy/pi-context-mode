@@ -583,6 +583,24 @@ test("runFetch accepts requests with sources and reports fetch failures as error
   }
 });
 
+test("runFetch reports a body over maxFetchBytes as a failed request", async (t) => {
+  const env = await makeEnv(t, { maxFetchBytes: 65536 });
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () =>
+    new Response(`<p>${"w".repeat(200000)}</p>`, {
+      status: 200,
+      headers: { "content-type": "text/html" },
+    })) as typeof fetch;
+  try {
+    const result = await runFetch({ url: "https://example.test/huge" }, env);
+    assert.equal(result.isError, true);
+    assert.match(result.text, /^pi_ctx_fetch_and_index: /);
+    assert.match(result.text, /exceeds maxFetchBytes/);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("runStats reports chunks, events, sessions and dataDir", async (t) => {
   const env = await makeEnv(t);
   await runIndex({ source: "notes", content: "## A\nalpha stats content" }, env);
