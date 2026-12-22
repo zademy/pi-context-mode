@@ -129,6 +129,23 @@ test("hardSplit prefers a separator near the end of the window", () => {
   assert.equal(pieces.join(""), text);
 });
 
+test("hardSplit prefers a line end over a space when the text has lines", () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${String(i).padStart(2, "0")} ${"word ".repeat(6)}`.trim());
+  const text = lines.join("\n");
+  const pieces = hardSplit(text, 100);
+  assert.ok(pieces.length >= 3, `expected several pieces, got ${pieces.length}`);
+  for (const piece of pieces.slice(0, -1)) {
+    assert.ok(piece.endsWith("\n"), `a page should end at a line end, got: ${JSON.stringify(piece.slice(-20))}`);
+    assert.ok(piece.length >= 50 && piece.length <= 100, `piece length ${piece.length}`);
+  }
+  assert.equal(pieces.join(""), text);
+  // Whole lines survive: joining the pages gives back the original lines.
+  assert.deepEqual(
+    pieces.map((piece) => piece.split("\n").filter((l) => l !== "")).flat(),
+    lines,
+  );
+});
+
 test("hardSplit never splits a surrogate pair", () => {
   const text = "😀".repeat(300);
   const pieces = hardSplit(text, 201);
