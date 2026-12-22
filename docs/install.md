@@ -13,7 +13,7 @@ or `~/.pi/agent/mcp.json`; the changes below are yours to make.
 
 - Pi 1.10 (the extension targets the Pi 1.10 extension API). Check with
   `pi --version`.
-- Node 26 with `node:sqlite` and FTS5. Check with:
+- Node.js 22.19 or newer (matching Pi 1.10's engine floor) with `node:sqlite` and FTS5. Check with:
 
   ```sh
   node -e 'import("node:sqlite").then(m => { const db = new m.DatabaseSync(":memory:"); db.exec("CREATE VIRTUAL TABLE t USING fts5(x)"); console.log("node:sqlite + FTS5 ok"); })'

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+### Added
+
+- Support for Node.js 22.19 and newer (the same engine floor as Pi 1.10); previous releases declared Node.js 26 or newer.
+
+### Changed
+
+- `npm test` now uses Node's built-in test discovery (`node --import ./tests/support/host-stub.mjs --test`) so it works on Node.js 22 and newer on every platform.
+- CI runs the suite on Node 22.19.0 on Ubuntu, macOS, and Windows, plus Node 26 on Ubuntu. The release workflow uses Node 22.19.0.
+- Documentation now lists Node.js 22.19+ as the minimum version and the updated test commands.
+
 ## [0.1.2] - 2026-12-21
 
 ### Added
@@ -47,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration through `<data dir>/config.json` and the `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED`, `PI_CONTEXT_MODE_DEBUG`, and `PI_CODING_AGENT_DIR` environment variables.
 - Test suite, live check script, installation guide, CI test matrix, and release workflow.
 
-[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.2.0
 [0.1.2]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.2
 [0.1.1]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.1
 [0.1.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.1.0
