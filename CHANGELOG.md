@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 
 - When Pi truncates a `bash` output to its last 50 KB (or 2000 lines) and saves the complete output to a file, the `tool_result` hook now stores that complete file under `res:bash:<epoch>` and replaces the tail with a summary of about 2.5 KB: what happened, the start and the end of the output, and the `pi_ctx_get` retrieval line. The complete output can then be paged with `pi_ctx_get`. It is logged at `INFO` as normal operation; only a full-output file that cannot be read is a `WARN`. Files larger than `maxCaptureBytes` are stored as a prefix.
@@ -111,7 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration through `<data dir>/config.json` and the `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED`, `PI_CONTEXT_MODE_DEBUG`, and `PI_CODING_AGENT_DIR` environment variables.
 - Test suite, live check script, installation guide, CI test matrix, and release workflow.
 
-[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/zademy/pi-context-mode/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.6.0
 [0.5.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.5.0
 [0.3.0]: https://github.com/zademy/pi-context-mode/releases/tag/v0.3.0
 [0.2.1]: https://github.com/zademy/pi-context-mode/releases/tag/v0.2.1

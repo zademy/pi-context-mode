@@ -172,7 +172,7 @@ A numeric value outside its allowed range (or not an integer where one is requir
 The extension keeps a small diagnostic log in `<data dir>/logs/`, by default `~/.pi/agent/pi-context-mode/logs/`, with one file per day: `pi-context-mode-YYYY-MM-DD.log`. Every line carries a local timestamp, a level, the session id and a label, so a day can be read top to bottom or grouped by session:
 
 ```text
-2026-12-21T20:00:00.123-06:00  INFO   load: pi-context-mode 0.5.0 loaded dataDir=/Users/me/.pi/agent/pi-context-mode node=v22.19.0
+2026-12-21T20:00:00.123-06:00  INFO   load: pi-context-mode 0.6.0 loaded dataDir=/Users/me/.pi/agent/pi-context-mode node=v22.19.0
 2026-12-21T20:14:02.510-06:00  WARN   [a1b2c3]  tool pi_ctx_execute: pi_ctx_execute: runtime for ruby not installed; available: javascript, typescript, shell, python
 2026-12-21T20:15:41.002-06:00  ERROR  [a1b2c3]  tool_result: unable to open database file
     at …
