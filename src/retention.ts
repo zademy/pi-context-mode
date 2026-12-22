@@ -60,11 +60,11 @@ export async function pruneStore(db: Db, opts: PruneOptions): Promise<PruneResul
     throw error;
   }
 
-  result.cacheDeleted = await pruneCache(opts.cacheDir, cutoff);
+  result.cacheDeleted = await pruneCache(opts.cacheDir, cutoff, now);
   return result;
 }
 
-async function pruneCache(cacheDir: string, cutoff: number): Promise<number> {
+async function pruneCache(cacheDir: string, cutoff: number, now: number): Promise<number> {
   let names: string[];
   try {
     names = await readdir(cacheDir);
@@ -72,15 +72,19 @@ async function pruneCache(cacheDir: string, cutoff: number): Promise<number> {
     // No cache directory yet: nothing to prune.
     return 0;
   }
+  // A cache write renames a .tmp file into place last; one older than a day
+  // belongs to an interrupted write and is garbage regardless of retention.
+  const tempCutoff = now - DAY_MS;
   let deletedCount = 0;
   for (const name of names) {
-    if (!name.endsWith(".json")) {
+    const limit = name.endsWith(".json") ? cutoff : name.endsWith(".tmp") ? tempCutoff : null;
+    if (limit === null) {
       continue;
     }
     const path = join(cacheDir, name);
     try {
       const info = await stat(path);
-      if (info.isFile() && info.mtimeMs < cutoff) {
+      if (info.isFile() && info.mtimeMs < limit) {
         await unlink(path);
         deletedCount += 1;
       }

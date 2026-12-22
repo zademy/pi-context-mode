@@ -149,11 +149,12 @@ test("hardSplit returns short text as a single piece and empty text as nothing",
 test("hardSplit stays linear on separator-free text", () => {
   // The backward separator search must be bounded to the window: scanning the
   // whole prefix per piece makes a 5 MB tool result take half a minute to index.
-  const text = "x".repeat(1_000_000);
+  // A quadratic split needs ~16 s for 4 MB here; the linear one ~20 ms.
+  const text = "x".repeat(4_000_000);
   const started = performance.now();
   const pieces = hardSplit(text, 2000);
   const elapsed = performance.now() - started;
-  assert.equal(pieces.length, 500);
+  assert.equal(pieces.length, 2000);
   assert.equal(pieces.join(""), text);
-  assert.ok(elapsed < 500, `hardSplit took ${elapsed.toFixed(0)} ms for 1 MB`);
+  assert.ok(elapsed < 1500, `hardSplit took ${elapsed.toFixed(0)} ms for 4 MB`);
 });

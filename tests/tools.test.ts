@@ -492,7 +492,7 @@ test("pi_ctx_get pages a one-line JSON result chunk by chunk", async (t) => {
 });
 
 test("runExecute notes when the output exceeded the capture limit", async (t) => {
-  const env = await makeEnv(t, { maxCaptureBytes: 65536, indexThresholdBytes: 5_000_000 });
+  const env = await makeEnv(t, { maxCaptureBytes: 65536 });
   const result = await runExecute(
     { language: "javascript", code: 'process.stdout.write("c".repeat(300000))' },
     env,
@@ -503,6 +503,25 @@ test("runExecute notes when the output exceeded the capture limit", async (t) =>
     result.text,
     /\n…\[output exceeded the capture limit of 65536 bytes: 234464 bytes not captured\]$/,
   );
+  // The indexed source stops at the cap: the model must not expect the whole output there.
+  assert.match(result.text, /Captured output indexed as source "out:javascript:\d+"/);
+  assert.equal(result.text.includes("Full output indexed"), false, result.text);
+});
+
+test("runGet on a single chunk that still exceeds maxOutputBytes points at maxOutputBytes", async (t) => {
+  const env = await makeEnv(t, { maxOutputBytes: 1024 });
+  await runIndex(
+    {
+      source: "big",
+      content: ["## A\n" + "a".repeat(1700), "## B\n" + "b".repeat(1700), "## C\n" + "c".repeat(1700)].join("\n\n"),
+    },
+    env,
+  );
+  const page = await runGet({ source: "big", chunk_index: 0 }, env);
+  assert.equal(page.isError, undefined, page.text);
+  assert.match(page.text, /…\[truncated \d+ bytes\]/);
+  assert.match(page.text, /raise maxOutputBytes in config\.json/);
+  assert.equal(page.text.includes("read it in parts"), false, `paging cannot help here: ${page.text}`);
 });
 
 test("runBatch notes when a command's output exceeded the capture limit", async (t) => {

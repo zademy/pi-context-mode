@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `npm run typecheck` (`tsc --noEmit`) over `src/`, `extensions/`, `tests/`, and `types/`, run in CI on every platform. TypeScript, `@types/node`, and `typebox` are dev dependencies only; the package still has zero runtime dependencies and no build step.
 - `maxCaptureBytes` (default 8 MiB): a sandboxed run keeps at most that many bytes of stdout and of stderr in memory. The process keeps running and its result notes how many bytes were not captured, so a runaway command can no longer grow the Pi process without bound.
 - `maxFetchBytes` (default 5 MiB): `pi_ctx_fetch_and_index` streams response bodies and fails a page that exceeds the limit, by `Content-Length` before reading or the moment the stream crosses it.
-- `retentionDays` (default 30, `0` keeps everything): indexed content, session events and cached pages older than that are deleted when a session starts, at most once every six hours. `pi_ctx_stats` reports `storeBytes` and `retentionDays`, and the `dataDir` check of `pi_ctx_doctor` shows the store size on disk.
+- `retentionDays` (default 30, `0` keeps everything): indexed content, session events and cached pages older than that are deleted when a session starts, at most once every six hours. Interrupted cache writes (`*.tmp` files older than a day) are removed as well. `pi_ctx_stats` reports `storeBytes` and `retentionDays`, and the `dataDir` check of `pi_ctx_doctor` shows the store size on disk.
 - Schema version 2 with indexes for the source, session and retention queries and a `meta` table, applied by a versioned migration ladder: a store created by 0.2.x upgrades in place without losing rows.
 
 ### Removed

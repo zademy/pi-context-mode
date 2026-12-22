@@ -189,7 +189,11 @@ export async function runCode(opts: RunCodeOptions): Promise<RunCodeResult> {
     const limitBytes = captureLimit(opts.maxCaptureBytes);
     const stdout = new BoundedCapture(limitBytes);
     const stderr = new BoundedCapture(limitBytes);
-    const capture: RunCodeCapture = { limitBytes, stdoutDroppedBytes: 0, stderrDroppedBytes: 0 };
+    const captureOf = (): RunCodeCapture => ({
+      limitBytes,
+      stdoutDroppedBytes: stdout.droppedBytes,
+      stderrDroppedBytes: stderr.droppedBytes,
+    });
     for (const step of steps) {
       const remaining = deadline === 0 ? 0 : Math.max(1, deadline - Date.now());
       const result = await runProcess(step.command, step.args, {
@@ -202,21 +206,19 @@ export async function runCode(opts: RunCodeOptions): Promise<RunCodeResult> {
       });
       const timedOut = result.timedOut || result.aborted;
       const exitCode = result.aborted ? -1 : result.exitCode;
-      capture.stdoutDroppedBytes = stdout.droppedBytes;
-      capture.stderrDroppedBytes = stderr.droppedBytes;
       if (timedOut || exitCode !== 0 || step === steps[steps.length - 1]) {
         return {
           stdout: stdout.toString(),
           stderr: stderr.toString(),
           exitCode,
           timedOut: result.timedOut,
-          capture,
+          capture: captureOf(),
         };
       }
     }
-    capture.stdoutDroppedBytes = stdout.droppedBytes;
-    capture.stderrDroppedBytes = stderr.droppedBytes;
-    return { stdout: stdout.toString(), stderr: stderr.toString(), exitCode: 0, timedOut: false, capture };
+    // Unreachable (the last step always returns above); kept so every path
+    // returns a complete result.
+    return { stdout: stdout.toString(), stderr: stderr.toString(), exitCode: 0, timedOut: false, capture: captureOf() };
   } finally {
     await rm(scriptDir, { recursive: true, force: true });
   }

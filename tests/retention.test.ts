@@ -126,6 +126,26 @@ test("cache files older than the cutoff are removed; newer ones and other files 
   assert.equal(await readFile(otherFile, "utf8"), "keep");
 });
 
+test("leftover cache temp files are removed once they are older than a day", async (t) => {
+  const f = await fixture(t);
+  // writeCache renames <hash>.json.<pid>.<uuid>.tmp into place last; a crash
+  // before the rename strands the temp file forever.
+  const stale = join(f.cacheDir, "abc.json.4242.1111.tmp");
+  const fresh = join(f.cacheDir, "abc.json.4242.2222.tmp");
+  writeFileSync(stale, "{", "utf8");
+  writeFileSync(fresh, "{", "utf8");
+  const twoDaysAgo = new Date(NOW - 2 * DAY_MS);
+  const oneHourAgo = new Date(NOW - 3_600_000);
+  utimesSync(stale, twoDaysAgo, twoDaysAgo);
+  utimesSync(fresh, oneHourAgo, oneHourAgo);
+
+  const result = await pruneStore(f.db, { cacheDir: f.cacheDir, retentionDays: 30, now: NOW });
+
+  assert.equal(result.cacheDeleted, 1);
+  await assert.rejects(readFile(stale, "utf8"), { code: "ENOENT" });
+  assert.equal(await readFile(fresh, "utf8"), "{", "a temp file younger than a day may belong to a fetch in flight");
+});
+
 test("a missing cache directory is fine; a broken meta table surfaces the error and rolls back", async (t) => {
   const f = await fixture(t);
   const missing = await pruneStore(f.db, { cacheDir: join(f.root, "nope", "cache"), retentionDays: 30, now: NOW });

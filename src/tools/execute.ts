@@ -158,7 +158,10 @@ function formatRunResult(
   }
   const source = indexOutput(env, language, stdout, env.config.indexThresholdBytes);
   const visible = truncateOutput(stdout, env.config.maxOutputBytes);
-  return { text: `${source === null ? visible : `${visible}\nFull output indexed as source "${source}"`}${note}` };
+  // Past the capture cap the source only holds what was captured; say so, or
+  // the model pages it expecting the whole output.
+  const indexed = source === null ? "" : `\n${note === "" ? "Full" : "Captured"} output indexed as source "${source}"`;
+  return { text: `${visible}${indexed}${note}` };
 }
 
 function outputTail(result: RunCodeResult, maxBytes: number): string {

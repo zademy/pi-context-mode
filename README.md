@@ -101,7 +101,7 @@ URLs passed to `pi_ctx_fetch_and_index` are supplied by the caller; the expected
 | Command | Description |
 |---|---|
 | `/pi-ctx-doctor` | Runs the same read-only checks as `pi_ctx_doctor`: `node:sqlite` store ping, data directory writability and store size, sandbox runtimes, and a leftover `mcpServers["open-context-mode"]` entry in `mcp.json` (warning only). |
-| `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, and the data directory. |
+| `/pi-ctx-stats` | Shows chunks, bytes, sources, events, sessions, the store size on disk, the retention window, and the data directory. |
 
 There is no slash command to purge; `pi_ctx_purge` remains model-only with its `confirm: true` guard.
 
@@ -142,6 +142,17 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
 | `retentionDays` | `30` | Days to keep indexed content, session events and cached pages; `0` keeps everything |
 
 A numeric value outside its allowed range (or not an integer where one is required) falls back to that key's default, so for example `maxOutputBytes` can never disable truncation.
+
+| Key | Min | Max | Integer |
+|---|---|---|---|
+| `compressThresholdBytes` | `256` | `10485760` | yes |
+| `indexThresholdBytes` | `0` | `10485760` | yes |
+| `maxOutputBytes` | `1024` | `104857600` | yes |
+| `fetchTtlHours` | `0` | `8760` | no |
+| `sandboxTimeoutMs` | `100` | `3600000` | yes |
+| `maxCaptureBytes` | `65536` | `536870912` | yes |
+| `maxFetchBytes` | `65536` | `268435456` | yes |
+| `retentionDays` | `0` | `3650` | no |
 
 ### Environment variables
 

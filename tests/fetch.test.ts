@@ -185,14 +185,24 @@ test("JSON responses are pretty-printed and pass through with a null title", asy
   assert.equal(result.bytes, Buffer.byteLength(result.markdown, "utf8"));
 });
 
-test("HTTP 404 rejects with a message containing the status", async () => {
+test("HTTP 404 rejects with a message containing the status and releases the body", async () => {
   const cacheDir = await mkdtemp(join(tmpdir(), "pi-ctx-fetch-"));
+  let cancelled = false;
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("missing"));
+      controller.close();
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
   try {
     await assert.rejects(
       fetchAndExtract(FIXTURE_URL, {
         cacheDir,
         ttlHours: 24,
-        fetchImpl: stubFetch(() => new Response("missing", { status: 404, statusText: "Not Found" })),
+        fetchImpl: stubFetch(() => new Response(body, { status: 404, statusText: "Not Found" })),
       }),
       (err: unknown) => {
         assert.ok(err instanceof Error);
@@ -201,6 +211,7 @@ test("HTTP 404 rejects with a message containing the status", async () => {
         return true;
       },
     );
+    assert.equal(cancelled, true, "an error response body must be released");
     assert.deepEqual(await readdir(cacheDir), []);
   } finally {
     await rm(cacheDir, { recursive: true, force: true });
@@ -307,11 +318,15 @@ test("fetchAndExtract returns a null title when the document has none", async (t
   assert.equal(result.markdown, "just text");
 });
 
-test("a Content-Length above maxBytes rejects before the body is read", async (t) => {
+test("a Content-Length above maxBytes rejects before the body is read and releases it", async (t) => {
   const cacheDir = await tempDir(t);
+  let cancelled = false;
   const body = new ReadableStream<Uint8Array>({
     pull(controller) {
       controller.enqueue(new TextEncoder().encode("x".repeat(1000)));
+    },
+    cancel() {
+      cancelled = true;
     },
   });
   let readStarted = false;
@@ -329,6 +344,9 @@ test("a Content-Length above maxBytes rejects before the body is read", async (t
           readStarted = true;
           return stream.getReader();
         },
+        cancel(reason?: unknown) {
+          return stream.cancel(reason);
+        },
       },
     });
     return response;
@@ -340,10 +358,12 @@ test("a Content-Length above maxBytes rejects before the body is read", async (t
       assert.ok(err instanceof Error);
       assert.match(err.message, /exceeds maxFetchBytes/);
       assert.ok(err.message.includes(FIXTURE_URL));
+      assert.match(err.message, /raise maxFetchBytes/, "the error names the remedy");
       return true;
     },
   );
   assert.equal(readStarted, false, "the body must not be read when Content-Length already exceeds the limit");
+  assert.equal(cancelled, true, "the unread body must be released, not left holding the connection");
   assert.deepEqual(await readdir(cacheDir), []);
 });
 

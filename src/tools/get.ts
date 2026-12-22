@@ -56,8 +56,10 @@ export async function runGet(args: GetArgs, env: ToolEnv): Promise<ToolResult> {
       return { text: visible };
     }
     const limitLine = `Truncated at maxOutputBytes (${maxBytes});`;
+    // Paging cannot help when the piece read is itself a whole chunk: point at
+    // the limit instead of at a dead end.
     const guidance =
-      result.totalChunks === 1
+      chunkIndex.value !== undefined || result.totalChunks === 1
         ? `${limitLine} this chunk is larger than the limit, so raise maxOutputBytes in config.json`
         : `${limitLine} read it in parts with pi_ctx_get({ source: ${JSON.stringify(source)}, chunk_index: N }), N = 0..${result.totalChunks - 1}`;
     return { text: `${visible}\n${guidance}` };

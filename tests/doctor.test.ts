@@ -42,7 +42,7 @@ test("a writable data dir check reports the store size on disk when known", (t) 
     dataDirWritable: true,
   }).find((c) => /data/i.test(c.name));
   assert.ok(withoutSize);
-  assert.equal(/\d B|KB|MB|GB/.test(withoutSize.message), false, "no size is invented when unknown");
+  assert.ok(withoutSize.message.endsWith("is writable"), `no size is invented when unknown: ${withoutSize.message}`);
 });
 
 test("formatBytes uses binary units with one decimal", () => {

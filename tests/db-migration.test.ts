@@ -1,13 +1,35 @@
 import { test } from "node:test";
+import type { TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MIGRATIONS, SCHEMA_VERSION, openDb, readMeta, writeMeta, type Db } from "../src/db.ts";
-function tempPath(t: { after: (fn: () => void) => void }): string {
+
+interface TempStore {
+  dir: string;
+  path: string;
+}
+
+function tempPath(): TempStore {
   const dir = mkdtempSync(join(tmpdir(), "pi-ctx-migrate-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
-  return join(dir, "store.db");
+  return { dir, path: join(dir, "store.db") };
+}
+
+// One hook per test, closing every handle before removing the directory:
+// SQLite on Windows opens files without FILE_SHARE_DELETE, so removing first
+// fails with EBUSY (see CHANGELOG 0.1.2).
+function cleanupAfter(t: TestContext, store: TempStore, ...handles: Db[]): void {
+  t.after(() => {
+    for (const handle of handles) {
+      try {
+        handle.close();
+      } catch {
+        // already closed by the test itself
+      }
+    }
+    rmSync(store.dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
 }
 
 function namesOfType(db: Db, type: string): string[] {
@@ -20,12 +42,19 @@ function scalar(db: Db, sql: string, ...params: unknown[]): number {
   return Number(Object.values(row ?? { v: 0 })[0]);
 }
 
+const V2_INDEXES = [
+  "content_project_source_ix",
+  "content_created_at_ix",
+  "events_project_session_ix",
+  "events_ts_ix",
+];
+
 test("a 0.2.x database (schema v1 with rows) upgrades in place to the current version", async (t) => {
-  const path = tempPath(t);
+  const store = tempPath();
 
   // Build the legacy file exactly as 0.2.x left it: the v1 SQL and user_version 1.
   const sqlite = await import("node:sqlite");
-  const legacy = new sqlite.DatabaseSync(path);
+  const legacy = new sqlite.DatabaseSync(store.path);
   legacy.exec(MIGRATIONS[0].sql);
   legacy.exec("PRAGMA user_version = 1");
   legacy.prepare("INSERT INTO projects (dir) VALUES (?)").run("/legacy/project");
@@ -38,19 +67,13 @@ test("a 0.2.x database (schema v1 with rows) upgrades in place to the current ve
   const legacyIndexes = (
     legacy.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all() as Array<{ name: string }>
   ).map((row) => row.name);
-  const v2Indexes = [
-    "content_project_source_ix",
-    "content_created_at_ix",
-    "events_project_session_ix",
-    "events_ts_ix",
-  ];
-  for (const name of v2Indexes) {
+  for (const name of V2_INDEXES) {
     assert.equal(legacyIndexes.includes(name), false, `the legacy schema must not have ${name}`);
   }
   legacy.close();
 
   assert.equal(SCHEMA_VERSION, 2);
-  const db = await openDb(path);
+  const db = await openDb(store.path);
   assert.ok(db, "openDb returned null (node:sqlite unavailable)");
 
   assert.equal(scalar(db, "PRAGMA user_version"), SCHEMA_VERSION);
@@ -61,27 +84,28 @@ test("a 0.2.x database (schema v1 with rows) upgrades in place to the current ve
     1,
     "the FTS index must still find the surviving row",
   );
-  for (const name of v2Indexes) {
+  for (const name of V2_INDEXES) {
     assert.ok(namesOfType(db, "index").includes(name), `missing index ${name} after migration`);
   }
   assert.ok(namesOfType(db, "table").includes("meta"), "missing meta table after migration");
   db.close();
 
   // Reopening an up-to-date database neither re-applies nor fails.
-  const again = await openDb(path);
+  const again = await openDb(store.path);
   assert.ok(again);
-  t.after(() => again.close());
+  cleanupAfter(t, store, db, again);
   assert.equal(scalar(again, "PRAGMA user_version"), SCHEMA_VERSION);
   assert.equal(scalar(again, "SELECT count(*) FROM content"), 1);
-  for (const name of v2Indexes) {
+  for (const name of V2_INDEXES) {
     assert.ok(namesOfType(again, "index").includes(name), `${name} must survive a reopen`);
   }
 });
 
 test("the hot queries use the new indexes", async (t) => {
-  const db = await openDb(tempPath(t));
+  const store = tempPath();
+  const db = await openDb(store.path);
   assert.ok(db);
-  t.after(() => db.close());
+  cleanupAfter(t, store, db);
   const now = Date.now();
   db.prepare("INSERT INTO projects (dir) VALUES (?)").run("/plan/project");
   const content = db.prepare(
@@ -121,9 +145,10 @@ test("the hot queries use the new indexes", async (t) => {
 });
 
 test("meta helpers store, overwrite and report missing keys", async (t) => {
-  const db = await openDb(tempPath(t));
+  const store = tempPath();
+  const db = await openDb(store.path);
   assert.ok(db);
-  t.after(() => db.close());
+  cleanupAfter(t, store, db);
   assert.equal(readMeta(db, "last_prune_at"), null);
   writeMeta(db, "last_prune_at", "1000");
   assert.equal(readMeta(db, "last_prune_at"), "1000");

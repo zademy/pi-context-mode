@@ -118,6 +118,7 @@ export async function fetchAndExtract(
     signal: signal === undefined ? timeoutSignal : AbortSignal.any([signal, timeoutSignal]),
   });
   if (!response.ok) {
+    await releaseBody(response);
     const statusText = response.statusText ? ` ${response.statusText}` : "";
     throw new Error(`fetch failed for ${url}: HTTP ${response.status}${statusText}`);
   }
@@ -144,6 +145,7 @@ export async function fetchAndExtract(
 async function readBody(response: Response, maxBytes: number, url: string): Promise<string> {
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > maxBytes) {
+    await releaseBody(response);
     throw new Error(tooLargeMessage(url, maxBytes));
   }
   const reader = response.body?.getReader();
@@ -174,7 +176,18 @@ async function readBody(response: Response, maxBytes: number, url: string): Prom
 }
 
 function tooLargeMessage(url: string, maxBytes: number): string {
-  return `response from ${url} exceeds maxFetchBytes (${maxBytes} bytes)`;
+  return `response from ${url} exceeds maxFetchBytes (${maxBytes} bytes); raise maxFetchBytes in config.json`;
+}
+
+// An early error leaves the body unread: release it so the connection is not
+// held until garbage collection. Best effort: a body that cannot be cancelled
+// must never hide the error that stopped the fetch.
+async function releaseBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // nothing more to release
+  }
 }
 
 export function htmlToMarkdown(html: string): string {
