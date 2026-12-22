@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@earendil-works/pi-coding-agent";
 import type { Config } from "../src/config.ts";
 import { compactToolResultContent, type ToolResultBlock } from "../src/compress.ts";
 import { openDb, type Db } from "../src/db.ts";
@@ -147,7 +147,8 @@ export function registerHooks(pi: ExtensionAPI, env: ToolEnv, runtime: PiRuntime
         store: env.store,
         source: sourceForTool(result.toolName),
       });
-      return compacted.compacted ? { content: compacted.content } : undefined;
+      // The blocks come from the host event; only text blocks were rewritten.
+      return compacted.compacted ? { content: compacted.content as ToolResultEvent["content"] } : undefined;
     });
   });
 

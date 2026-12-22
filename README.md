@@ -154,11 +154,13 @@ Data lives under `<agent dir>/pi-context-mode/`, by default `~/.pi/agent/pi-cont
 The tests run directly on Node.js 22.19+ (TypeScript type stripping, no build):
 
 ```bash
-npm test      # node --import ./tests/support/host-stub.mjs --test
-node --test   # also works: extension.test.ts imports the host stub
+npm ci              # dev-only toolchain: typescript, @types/node, typebox
+npm run typecheck   # tsc --noEmit
+npm test            # node --import ./tests/support/host-stub.mjs --test
+node --test         # also works: extension.test.ts imports the host stub
 ```
 
-The `host-stub.mjs` preload resolves `typebox` and `@earendil-works/pi-coding-agent` for tests only; production code gets both from the Pi host.
+The `host-stub.mjs` preload resolves `typebox` and `@earendil-works/pi-coding-agent` for tests only; production code gets both from the Pi host. The three dev dependencies exist only for the typecheck: `types/pi-coding-agent.d.ts` mirrors the host API members the extension uses, so the heavy host package stays out of the dependency tree. There is still no build step and no runtime dependency.
 
 The live check runs a real `pi` binary in a temporary `--agent-dir` and copies `auth.json` and `models.json` read-only. It never modifies `~/.pi/agent`:
 

@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolResultEvent } from "@earendil-works/pi-coding-agent";
 
 export const COEXIST_SUFFIX = "[coexist]";
 export const COEXIST_SECTION_KEY = "other-ext";
@@ -38,7 +38,7 @@ export default function coexistExtension(pi: ExtensionAPI): void {
       changed = true;
       return { ...block, text: `${block.text} ${COEXIST_SUFFIX}` };
     });
-    return changed ? { content: patched } : undefined;
+    return changed ? { content: patched as ToolResultEvent["content"] } : undefined;
   });
 
   pi.on("before_agent_start", async (event) => {

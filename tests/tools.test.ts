@@ -248,7 +248,7 @@ test("runBatch rejects a denied command before running anything and mentions the
 
 test("runBatch without commands is an error mentioning commands", async (t) => {
   const env = await makeEnv(t);
-  const result = await runBatch({}, env);
+  const result = await runBatch({} as { commands: never[] }, env);
   assert.equal(result.isError, true);
   assert.match(result.text, /commands/);
 });
@@ -288,7 +288,7 @@ test("runIndex then runSearch accepts queries as a string or an array", async (t
 
 test("runSearch needs queries and never throws on missing args", async (t) => {
   const env = await makeEnv(t);
-  const missing = await runSearch({}, env);
+  const missing = await runSearch({} as { queries: never[] }, env);
   assert.equal(missing.isError, true);
   assert.match(missing.text, /queries/);
 
@@ -386,7 +386,7 @@ test("runGet with chunk_index returns only that chunk and names its position", a
 
 test("runGet requires a non-empty source and a non-negative integer chunk_index", async (t) => {
   const env = await makeEnv(t);
-  const noSource = await runGet({}, env);
+  const noSource = await runGet({} as { source: string }, env);
   assert.equal(noSource.isError, true);
   assert.match(noSource.text, /^pi_ctx_get: /);
   assert.match(noSource.text, /source/);
@@ -660,14 +660,14 @@ test("every runner survives an empty argument object and never throws", async (t
   const runners: Array<[string, () => Promise<ToolResult>]> = [
     ["pi_ctx_execute", () => runExecute({}, env)],
     ["pi_ctx_execute_file", () => runExecuteFile({} as { path: string }, env)],
-    ["pi_ctx_batch_execute", () => runBatch({}, env)],
+    ["pi_ctx_batch_execute", () => runBatch({} as { commands: never[] }, env)],
     ["pi_ctx_index", () => runIndex({} as { content: string }, env)],
     ["pi_ctx_search", () => runSearch({} as { queries: string }, env)],
     ["pi_ctx_fetch_and_index", () => runFetch({}, env)],
     ["pi_ctx_stats", () => runStats(env)],
     ["pi_ctx_doctor", () => runDoctor(env)],
     ["pi_ctx_purge", () => runPurge({} as { scope: "all" }, env)],
-    ["pi_ctx_get", () => runGet({}, env)],
+    ["pi_ctx_get", () => runGet({} as { source: string }, env)],
   ];
   for (const [name, run] of runners) {
     const result = await run();

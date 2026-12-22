@@ -15,7 +15,7 @@ By participating in this project, you agree to follow our link:CODE_OF_CONDUCT.m
 
 * **Node.js 22.19** or newer (the same floor as Pi 1.10). The extension runs directly on Node's TypeScript type stripping and uses `node:sqlite` with FTS5 for the store.
 * **Pi 1.10+** for manual and live checks. The unit tests use a host stub and do not need Pi installed.
-* No package dependencies are required for development. The project has **zero runtime npm dependencies** and no build step.
+* The project has **zero runtime npm dependencies** and no build step. The three dev dependencies (`typescript`, `@types/node`, `typebox`) exist only for the typecheck; the unit tests run without them.
 
 === Setup
 
@@ -23,10 +23,12 @@ By participating in this project, you agree to follow our link:CODE_OF_CONDUCT.m
 ----
 git clone https://github.com/zademy/pi-context-mode.git
 cd pi-context-mode
+npm ci
+npm run typecheck
 npm test
 ----
 
-The test command runs `node --import ./tests/support/host-stub.mjs --test`. You can also run `node --test` directly; `tests/extension.test.ts` imports the host stub.
+The test command runs `node --import ./tests/support/host-stub.mjs --test`. You can also run `node --test` directly; `tests/extension.test.ts` imports the host stub. `npm run typecheck` runs `tsc --noEmit` over `src/`, `extensions/`, `tests/`, and `types/`.
 
 == Development Workflow
 
@@ -52,7 +54,7 @@ Use a descriptive branch name with a prefix:
 . Make focused commits that follow the https://www.conventionalcommits.org/[Conventional Commits] format.
 . Add or update tests for every behavior change. A bug fix should include a test that fails before the fix.
 . Keep changes small and scoped. Update the README, `docs/install.md`, or `CHANGELOG.md` when behavior or configuration changes.
-. Run `npm test` before pushing. All tests must pass.
+. Run `npm run typecheck` and `npm test` before pushing. Both must pass.
 
 === Commit Messages
 
@@ -82,7 +84,8 @@ test(store): cover duplicate source indexing
 === Runtime and dependencies
 
 * Do not add runtime npm dependencies. Pi provides `typebox` and `@earendil-works/pi-coding-agent` from its host; `extensions/index.ts` and the tools import them as host modules. Tests resolve both through `tests/support/host-stub.mjs`.
-* Run TypeScript directly on Node.js 22.19+. There is no build step and no `tsc` in the toolchain; use syntax supported by Node's type stripping.
+* Run TypeScript directly on Node.js 22.19+. There is no build step and nothing is emitted; use only syntax that Node's type stripping supports (no `enum`, `namespace`, or parameter properties). `npm run typecheck` (`tsc --noEmit`, a dev dependency) must stay clean.
+* The host API types come from `types/pi-coding-agent.d.ts`, a stand-in that mirrors the Pi members this extension uses, so the heavy host package stays out of the dev dependencies. When you use a new host member, copy its declaration from the host's `dist/core/extensions/types.d.ts` instead of loosening the call site.
 * Use `node:` built-in modules. Open the SQLite store lazily and guard `node:sqlite` so the extension still loads when the module is unavailable.
 * Respect the environment switches: `PI_CONTEXT_MODE_DIR`, `PI_CONTEXT_MODE_DISABLED=1`, `PI_CONTEXT_MODE_DEBUG=1`, and `PI_CODING_AGENT_DIR`. `loadConfig` must never create or rewrite `config.json`.
 
@@ -109,11 +112,14 @@ Tests use Node's built-in test runner (`node:test` and `node:assert/strict`). Pu
 # Run the full unit suite
 npm test
 
+# Typecheck every source, test and the host type stand-in
+npm run typecheck
+
 # Run a single test file
 node --import ./tests/support/host-stub.mjs --test tests/routing.test.ts
 ----
 
-CI runs the suite on Node 22.19.0 on Ubuntu, macOS, and Windows, plus Node 26 on Ubuntu. On Windows the sandbox terminates process trees with `taskkill /T /F`; the POSIX-only process-group shell test is skipped there, while the process-tree test runs on every platform.
+CI installs the dev dependencies, runs `npm run typecheck`, and then runs the suite on Node 22.19.0 on Ubuntu, macOS, and Windows, plus Node 26 on Ubuntu. On Windows the sandbox terminates process trees with `taskkill /T /F`; the POSIX-only process-group shell test is skipped there, while the process-tree test runs on every platform.
 
 The live check runs a real `pi` binary against a temporary `--agent-dir`, copies `auth.json` and `models.json` read-only, and never modifies `~/.pi/agent`:
 
@@ -133,6 +139,7 @@ src/              Config, routing, sandbox, fetch, storage, search, compression,
 src/tools/        Tool runners behind the pi_ctx_* registrations
 tests/            node:test suite, host stub, and live-check extension
 tests/live/       Coexistence extension used by the live check
+types/            Type-only stand-in for the Pi host API members the extension uses
 scripts/          Live check and documentation tooling
 docs/             Installation guide and design notes
 ----
@@ -153,7 +160,7 @@ For feature requests, describe the problem you are trying to solve and how the e
 . Push your branch to your fork.
 . Open a Pull Request against the `develop` branch.
 . Describe what changed, why it changed, and how you tested it.
-. Make sure `npm test` passes.
+. Make sure `npm run typecheck` and `npm test` pass.
 . Keep the pull request focused. Split unrelated changes into separate pull requests.
 
 Reviewers check correctness, test coverage, fail-safe behavior, compatibility with other Pi extensions, and that no secrets or real agent configuration are committed.

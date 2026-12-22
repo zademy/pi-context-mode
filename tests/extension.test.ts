@@ -15,7 +15,7 @@ import { TOOL_DESCRIPTIONS, TOOL_GUIDELINES, TOOL_NAMES, TOOL_SNIPPETS } from ".
 import { PiRuntime, registerHooks } from "../extensions/hooks.ts";
 import { FakePi } from "./support/fake-pi.ts";
 
-type TextBlock = { type: string; text?: string };
+type TextBlock = { type: string; text?: string; [key: string]: unknown };
 type ToolCallReturn = { content: TextBlock[]; details?: { ok?: boolean }; isError?: boolean };
 
 function resultText(result: ToolCallReturn): string {
@@ -486,7 +486,7 @@ test("before_agent_start sets the pi-context-mode section and preserves other se
     type: "before_agent_start",
     messageType: "user",
     prompt: "hello",
-    systemPromptOptions: { sections: { other: "keep me" }, selectedTools: [] },
+    systemPromptOptions: { sections: { other: "keep me" } as Record<string, string>, selectedTools: [] },
   };
   const result = await pi.emit("before_agent_start", event);
 
