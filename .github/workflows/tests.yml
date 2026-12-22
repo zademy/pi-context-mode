@@ -15,8 +15,11 @@ jobs:
   test:
     strategy:
       fail-fast: false
+      # macOS is left out on purpose: its hosted runners stalled or were
+      # cancelled repeatedly and blocked releases. macOS is covered by running
+      # `npm test` locally when touching process or path handling.
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node: ["22.19.0"]
         include:
           - os: ubuntu-latest
